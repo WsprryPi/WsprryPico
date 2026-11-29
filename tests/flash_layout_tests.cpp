@@ -13,7 +13,10 @@
 
 int main() {
     using namespace wsprrypico::standalone::flash_layout;
-    CHECK(linked_flash_size == udp_logging_base);
+    CHECK(linked_flash_size == history_base);
+    CHECK(history_base == 0x3ea000);
+    CHECK(history_size == 2 * erase_sector_size);
+    CHECK(history_base + history_size == udp_logging_base);
     CHECK(udp_logging_base == 0x3ec000);
     CHECK(udp_logging_size == 8192);
     CHECK(udp_logging_base + udp_logging_size == ntp_base);

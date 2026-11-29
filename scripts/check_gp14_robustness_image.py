@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from check_standalone_image import validate_uf2
+from check_standalone_image import CURRENT_APPLICATION_END, FLASH_ORIGIN, validate_current_image
 
 
 def validate(symbols, disassembly, map_text, uf2):
@@ -28,7 +28,7 @@ def validate(symbols, disassembly, map_text, uf2):
 
     for fragment in ('robustness_flash_probe', 'robustness_flash_words', 'robustness_core1'):
         address, size, _ = one(fragment)
-        if not 0x10000000 <= address < address + size <= 0x103F2000:
+        if not FLASH_ORIGIN <= address < address + size <= CURRENT_APPLICATION_END:
             raise ValueError(f"{fragment} must use XIP")
     if one('robustness_flash_words')[1] < 32768:
         raise ValueError("Probe must exceed the XIP cache")
@@ -55,9 +55,7 @@ def validate(symbols, disassembly, map_text, uf2):
                      'capture_chip_select_gesture', 'PicoAccessStorage', 'PicoProfileStorage'):
         if any(fragment in name for _, _, name in entries):
             raise ValueError(f"Forbidden diagnostic dependency: {fragment}")
-    if not re.search(r'^FLASH\s+0x10000000\s+0x003ea000\s+xr$', map_text, re.M):
-        raise ValueError('Diagnostic scratch/settings reservation absent')
-    validate_uf2(uf2, application_end=0x103ea000)
+    validate_current_image(map_text, uf2)
 
 
 if __name__ == '__main__':

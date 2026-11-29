@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from check_standalone_image import validate_uf2
+from check_standalone_image import validate_current_image
 
 
 def validate(symbols, disassembly, map_text, uf2):
@@ -39,9 +39,7 @@ def validate(symbols, disassembly, map_text, uf2):
     for fragment in ('WorkerEngine','PicoPioDma','sample_override','inject_dma_stop','inject_pio_stop'):
         if any(fragment in name for _,_,name in entries):
             raise ValueError('Forbidden RF/synthetic dependency: '+fragment)
-    if not re.search(r'^FLASH\s+0x10000000\s+0x003ea000\s+xr$',map_text,re.M):
-        raise ValueError('Missing scratch reservation')
-    validate_uf2(uf2,application_end=0x103ea000)
+    validate_current_image(map_text, uf2)
 
 
 if __name__ == '__main__':

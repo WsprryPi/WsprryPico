@@ -18,7 +18,7 @@ import execution
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 from check_application_image import validate as validate_engine
-from check_standalone_image import validate_uf2
+from check_standalone_image import CURRENT_APPLICATION_END as APPLICATION_END, validate_uf2
 from firmware_payload import verify_payload
 from usb_installer import MAX_VERSION, SEMVER, firmware_channel, release_asset_url, version_kind, validation_ref
 
@@ -26,7 +26,6 @@ PROFILES = {
     'consumer': {'target': 'WsprryPico', 'engine': 'pio-dma', 'role': 'uninhibited'},
     'inhibited-regression': {'target': 'WsprryPico-Inhibited', 'engine': 'simulator', 'role': 'inhibited'},
 }
-APPLICATION_END = 0x103ea000
 CURRENT_STORAGE_CONTRACTS = {APPLICATION_END: 3, 0x103ec000: 2}
 SUPPORTED_APPLICATION_ENDS = {*CURRENT_STORAGE_CONTRACTS, 0x103ee000, 0x103f0000}
 MAX_FILE = 64 * 1024 * 1024

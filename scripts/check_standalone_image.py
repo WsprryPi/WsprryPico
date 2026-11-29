@@ -7,7 +7,18 @@ import subprocess
 import sys
 
 
-def validate_uf2(uf2, application_end=0x103F3000):
+FLASH_ORIGIN = 0x10000000
+CURRENT_APPLICATION_END = 0x103EA000  # First byte of the History journal.
+
+
+def validate_current_image(map_text, uf2):
+    length = CURRENT_APPLICATION_END - FLASH_ORIGIN
+    if not re.search(rf"^FLASH\s+{FLASH_ORIGIN:#010x}\s+{length:#010x}\s+xr$", map_text, re.M):
+        raise ValueError("Linked FLASH must end at the History journal")
+    validate_uf2(uf2)
+
+
+def validate_uf2(uf2, application_end=CURRENT_APPLICATION_END):
     if not uf2 or len(uf2) % 512:
         raise ValueError("Invalid UF2 block length")
     for offset in range(0, len(uf2), 512):
