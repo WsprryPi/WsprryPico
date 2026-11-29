@@ -233,7 +233,7 @@
     },
     "standalone_image_tests": {
       "kind": "unittest",
-      "count": 3,
+      "count": 4,
       "entrypoint": "tests/standalone_image_tests.py"
     },
     "ui_fixture_native_profiles": {
@@ -253,7 +253,7 @@
     },
     "usb_installer_tests": {
       "kind": "unittest",
-      "count": 183,
+      "count": 186,
       "entrypoint": "tests/usb_installer_tests.py"
     },
     "usb_tool_download_tests": {
