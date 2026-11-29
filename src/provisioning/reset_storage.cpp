@@ -1,4 +1,5 @@
 #include "provisioning/reset_storage.hpp"
+#include "history/boot_journal.hpp"
 
 #include "logging/udp_settings.hpp"
 #include "provisioning/consumer_profile.hpp"
@@ -41,6 +42,10 @@ bool ResetStorageTargets::clear_profile(ProfileStore& profiles, ProfileSource ta
     if (!media_.erase(0) || !media_.erase(profile_slot_size))
         return false;
     return profiles.load() && profiles.select(target);
+}
+bool ResetStorageTargets::erase_history() {
+    return !history_ || (history_->load() && history_->state() == history::BootJournal::State::Blank) ||
+           history_->erase_for_reset();
 }
 bool ResetStorageTargets::erase_operational() {
     if (udp_ && !udp_->clear())

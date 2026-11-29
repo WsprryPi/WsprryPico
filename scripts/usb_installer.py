@@ -60,7 +60,10 @@ DOWNLOAD = 'https://github.com/' + REPOSITORY + '/releases/download/'
 FIRMWARE_MANIFEST_SCHEMA = 2
 SCHEMA = Path(__file__).parent / 'ci/release-manifest-2.schema.json'
 SCHEMA_BYTES = None  # A deployed adapter may supply its verified immutable bytes.
-PERSISTENT_START = 0x3EC000  # Preserve the superset, including NTP learning.
+HISTORY_START = 0x3EA000
+HISTORY_END = 0x3EC000
+HISTORY_ERASED = b'\xff' * (HISTORY_END - HISTORY_START)
+PERSISTENT_START = HISTORY_START
 FLASH_SIZE = 0x400000
 PICOTOOL_MIN_VERSION = (2, 3, 0)
 PICOTOOL_OPTIONS = {
@@ -281,8 +284,17 @@ def schema_check(value, schema):
     supported = {'$schema', '$id', 'title', 'type', 'const', 'enum', 'required',
                  'properties', 'additionalProperties', 'minProperties', 'maxProperties',
                  'pattern', 'minLength', 'maxLength', 'minimum', 'maximum',
-                 'items', 'minItems', 'maxItems', 'uniqueItems'}
+                 'items', 'minItems', 'maxItems', 'uniqueItems', 'oneOf'}
     require(not set(schema) - supported, 'Unsupported canonical schema keyword')
+    if 'oneOf' in schema:
+        matches = 0
+        for branch in schema['oneOf']:
+            try:
+                schema_check(value, branch)
+            except Refusal:
+                continue
+            matches += 1
+        require(matches == 1, 'Manifest layout binding mismatch')
     kinds = {'object': dict, 'array': list, 'string': str, 'integer': int,
              'boolean': bool, 'null': type(None)}
     if 'type' in schema:
@@ -398,7 +410,7 @@ def uf2_blocks(data, application_end):
     this exact absolute-family block. Programming uses that identified reader;
     all persistent sectors, including the final sector, must read back unchanged.
     """
-    require(application_end in (0x103EC000, 0x103EE000, 0x103F0000), 'Unsupported application/storage layout')
+    require(application_end in (0x103EA000, 0x103EC000, 0x103EE000, 0x103F0000), 'Unsupported application/storage layout')
     require(data and len(data) % 512 == 0 and len(data) <= MAX_DOWNLOAD, 'Invalid UF2 length')
     count = len(data) // 512
     blocks, workaround = {}, 0
@@ -754,8 +766,62 @@ def preserved_start(manifest, record=None):
     if record is not None and record.get('installer_version') in ('0.2.0', '0.2.1'):
         return 0x3ee000
     end = manifest['update']['application_end']
-    require(end in ('103ec000','103ee000','103f0000'), 'Unsupported preserved storage layout')
+    require(end in ('103ea000','103ec000','103ee000','103f0000'), 'Unsupported preserved storage layout')
     return int(end,16)-0x10000000
+
+
+def require_storage_transition(previous, candidate):
+    old = preserved_start(previous)
+    new = preserved_start(candidate)
+    require(old > HISTORY_START or new == HISTORY_START,
+            'Rollback would expose the History enrollment journal to application writes')
+    require(old > HISTORY_END or new <= HISTORY_END,
+            'Rollback would expose the UDP logging journal to application writes')
+
+
+def history_region(data):
+    return data[HISTORY_START:HISTORY_END]
+
+
+def erased_history(data):
+    return data[:HISTORY_START] + HISTORY_ERASED + data[HISTORY_END:]
+
+
+def read_transaction_flash(tool, serial, path, record):
+    if record.get('protect_history') is not True:
+        return tool.read_flash(serial, path)
+    # Keep the raw picotool readback in the private temporary directory and
+    # retain only the redacted image. Recovery compares the live journal hash.
+    with tempfile.TemporaryDirectory(prefix='wsprrypico-flash-check-') as scratch:
+        flash = tool.read_flash(serial, Path(scratch) / 'flash.bin')
+    save_bytes(path, erased_history(flash))
+    return flash
+
+
+def authorize_storage_migration(record, previous, candidate, before):
+    require_storage_transition(previous, candidate)
+    old, new = preserved_start(previous), preserved_start(candidate)
+    if new == HISTORY_START and old > HISTORY_START:
+        require(record.get('initialize_history') is True,
+                'The first History layout upgrade requires --initialize-history-storage')
+        require(before[HISTORY_END:old] == b'\xff' * (old - HISTORY_END),
+                'Other newly reserved storage is not erased; migration is unsupported')
+        record['initialize_history_pending'] = True
+    elif old > new:
+        require(before[new:old] == b'\xff' * (old - new),
+                'Newly reserved storage is not erased; migration is unsupported')
+    else:
+        require(record.get('initialize_history') is not True,
+                'History initialization applies only to a verified legacy layout')
+
+
+def save_upgrade_backup(record, manifest, before):
+    protected = record.get('protect_history') is True
+    backup = erased_history(before) if protected else before
+    record['backup_sha256'] = sha(backup)
+    record['persistent_sha256'] = sha(backup[preserved_start(manifest, record):])
+    if protected:
+        record['history_sha256'] = sha(history_region(before))
 
 
 def candidate_asset(files, manifest):
@@ -880,7 +946,7 @@ def verify_local(files):
     """Private developer metadata; never a public release or CI receipt."""
     require(isinstance(files,dict) and 'local-build.json' in files, 'Missing developer bundle metadata')
     meta = decode(files['local-build.json'])
-    require(isinstance(meta, dict) and meta.get('schema') in ('wsprrypico-local-build/1','wsprrypico-local-build/2'), 'Unsupported developer bundle schema')
+    require(isinstance(meta, dict) and meta.get('schema') in ('wsprrypico-local-build/1','wsprrypico-local-build/2','wsprrypico-local-build/3'), 'Unsupported developer bundle schema')
     require(set(meta) == {'schema','board','variant','version','source','usb_update_contract','application_end','uf2'} and
             isinstance(meta.get('source'),dict) and set(meta['source']) == {'revision','dirty','identity','inputs_sha256'} and
             isinstance(meta.get('uf2'),dict) and set(meta['uf2']) == {'path','bytes','sha256'}, 'Invalid developer bundle shape')
@@ -892,8 +958,8 @@ def verify_local(files):
             type(asset['bytes']) is int and asset['bytes']>0, 'Invalid developer bundle field types')
     require(((meta['schema'], meta['usb_update_contract'], meta['application_end']) in
              (('wsprrypico-local-build/1', 1, '103ee000'), ('wsprrypico-local-build/1', 1, '103f0000'),
-              ('wsprrypico-local-build/2', 2, '103ec000'))) and meta['board'] == 'pico2_w' and
-            (meta['variant'] == 'normal' or (meta['schema'] == 'wsprrypico-local-build/2' and meta['variant'] in ('inhibited','si5351-engineering'))) and meta['version'] == '0.0.0-devel' and
+              ('wsprrypico-local-build/2', 2, '103ec000'), ('wsprrypico-local-build/3', 3, '103ea000'))) and meta['board'] == 'pico2_w' and
+            (meta['variant'] == 'normal' or (meta['usb_update_contract'] in (2, 3) and meta['variant'] in ('inhibited','si5351-engineering'))) and meta['version'] == '0.0.0-devel' and
             re.fullmatch(HEX40, source['revision']) and type(source['dirty']) is bool and
             re.fullmatch(HEX64, source['inputs_sha256']) and
             source['identity'] in (source['revision'][:12], source['revision'][:12] + '-dirty') and
@@ -901,7 +967,7 @@ def verify_local(files):
             set(files) == {'local-build.json', asset['path']} and
             asset['bytes'] == len(files[asset['path']]) and asset['sha256'] == sha(files[asset['path']]),
             'Incompatible or changed developer bundle')
-    require(type(meta['usb_update_contract']) is int and meta['usb_update_contract'] in (1, 2),
+    require(type(meta['usb_update_contract']) is int and meta['usb_update_contract'] in (1, 2, 3),
             'Developer image lacks the supported USB/storage contract')
     image = uf2_blocks(files[asset['path']], int(meta['application_end'], 16))
     require(b'WsprryPico USB maintenance 1 postboot verification 1' in image,
@@ -966,11 +1032,12 @@ def build_local(args):
     require(match and match[1].startswith(revision[:12]), 'Developer linked source identity unavailable')
     data = (output / ('firmware/' + target + '.uf2')).read_bytes()
     mapping = (output / ('firmware/' + target + '.elf.map')).read_text()
-    end = re.search(r'^FLASH\s+0x10000000\s+0x003(ec000|ee000|f0000)\s+xr$', mapping, re.M)
+    end = re.search(r'^FLASH\s+0x10000000\s+0x003(ea000|ec000|ee000|f0000)\s+xr$', mapping, re.M)
     require(end, 'Developer linked storage boundary unavailable')
-    meta = {'schema': 'wsprrypico-local-build/2' if end[1] == 'ec000' else 'wsprrypico-local-build/1', 'board': 'pico2_w', 'variant': variant,
+    storage_contract = {'ea000': 3, 'ec000': 2, 'ee000': 1, 'f0000': 1}[end[1]]
+    meta = {'schema': f'wsprrypico-local-build/{storage_contract}', 'board': 'pico2_w', 'variant': variant,
             'version': '0.0.0-devel', 'source': {'revision': revision, 'dirty': bool(status),
-                'identity': match[1], 'inputs_sha256': before}, 'usb_update_contract': 2 if end[1] == 'ec000' else 1,
+                'identity': match[1], 'inputs_sha256': before}, 'usb_update_contract': storage_contract,
             'application_end': '103' + end[1],
             'uf2': {'path': 'WsprryPico-0.0.0-devel-pico2_w.uf2', 'bytes': len(data), 'sha256': sha(data)}}
     files = {'local-build.json': json.dumps(meta, sort_keys=True).encode(), meta['uf2']['path']: data}
@@ -1952,6 +2019,9 @@ def erase_transaction(args):
 
 def transaction(args, files, manifest, image, client=None):
     serial = args.device
+    initialize_history = getattr(args, 'initialize_history_storage', False)
+    require(not initialize_history or args.operation == 'upgrade',
+            'History storage initialization is allowed only for preserving upgrades')
     if args.operation == 'upgrade':
         require(manifest['update'].get('usb_maintenance') == manifest['update'].get('postboot_verification') == 1,
                 'Selected image lacks guarded upgrade/postboot verification; choose a compatible newer CI image')
@@ -1985,7 +2055,11 @@ def transaction(args, files, manifest, image, client=None):
                   'branch': args.branch, 'version': manifest['firmware_version'],
                   'source': manifest['source']['revision'], 'run': manifest['workflow'],
                   'uf2_sha256': candidate_asset(files, manifest)['sha256'],
-                  'picotool': tool.identity, 'stage': 'validated', 'recovery_required': False}
+                  'picotool': tool.identity, 'stage': 'validated', 'recovery_required': False,
+                  # A raw BOOTSEL install has no trusted prior manifest. Its
+                  # preflight must never export a possible installed key.
+                  'protect_history': args.operation == 'install' or preserved_start(manifest) == HISTORY_START,
+                  'initialize_history': initialize_history}
         path = directory / 'transaction.json'
         save_json(path, record)
         try:
@@ -2028,8 +2102,11 @@ def transaction(args, files, manifest, image, client=None):
                     require(old_manifest['source']['revision'][:12] == snapshot['source_revision'],
                             'Installed public tag/source changed; retain the original verified bundle and '
                             'supply it independently with --installed-bundle. No reset or firmware write was requested.')
-                require(old_manifest['update']['application_end'] != '103ec000' or manifest['update']['application_end'] == '103ec000',
-                        'Rollback would overwrite the UDP journal reservation; a reviewed settings-preserving migration is required')
+                require_storage_transition(old_manifest, manifest)
+                if preserved_start(old_manifest) > HISTORY_START and preserved_start(manifest) == HISTORY_START:
+                    require(initialize_history, 'The first History layout upgrade requires --initialize-history-storage')
+                else:
+                    require(not initialize_history, 'History initialization requires a verified legacy layout')
                 old_source, new_source = old_manifest['source']['revision'], manifest['source']['revision']
                 if old_source != new_source:
                     compare = client.api('compare/' + old_source + '...' + new_source)
@@ -2079,11 +2156,11 @@ def transaction(args, files, manifest, image, client=None):
             require(re.search(r'^ type:\s+RP2350$', info, re.M), 'Wrong processor')
             require(re.search(r'^ chipid:\s+0x' + serial.lower() + '$', info, re.M), 'BOOTSEL chip identity mismatch')
             terminal_progress(args, 'Back up flash and verify the backup...')
-            before = tool.read_flash(serial, directory / 'before.bin')
+            before = read_transaction_flash(tool, serial, directory / 'before.bin', record)
             with (directory / 'before.bin').open('rb') as backup:
                 os.fsync(backup.fileno())
-            record.update(stage='backup_readback_verified', backup_sha256=sha(before),
-                          persistent_sha256=sha(before[preserved_start(manifest, record):]))
+            save_upgrade_backup(record, manifest, before)
+            record.update(stage='backup_readback_verified')
             save_json(path, record)
             blank = before == b'\xff' * FLASH_SIZE
             if args.operation == 'install':
@@ -2099,11 +2176,7 @@ def transaction(args, files, manifest, image, client=None):
                 require(snapshot['serial'] == serial and snapshot['parent'] == board['parent'] and
                         snapshot['target']['device_id'] == device_id(serial), 'Preflight belongs to a different board')
                 require(before[:len(old_image)] == old_image, 'Installed firmware does not match its verified identity')
-                require(int(old_manifest['update']['application_end'], 16) <= int(manifest['update']['application_end'], 16) or
-                        before[int(manifest['update']['application_end'], 16)-0x10000000:
-                               int(old_manifest['update']['application_end'], 16)-0x10000000] ==
-                        b'\xff' * (int(old_manifest['update']['application_end'], 16)-int(manifest['update']['application_end'], 16)),
-                        'Newly reserved storage is not erased; migration is unsupported')
+                authorize_storage_migration(record, old_manifest, manifest, before)
                 if old_version == '0.0.0-devel' and getattr(args, 'installed_bundle', None) is not None:
                     for suffix, maximum in (('json', 65536), ('uf2', MAX_DOWNLOAD)):
                         previous = root / (('.local-reference-' if suffix == 'json' else '.local-image-') + serial + '.' + suffix)
@@ -2115,8 +2188,7 @@ def transaction(args, files, manifest, image, client=None):
                                    {'serial': serial, 'uf2_sha256': candidate_asset(old_files, old_manifest)['sha256']},
                                    root=root)
                     record['installed_reference_repaired'] = True
-            record.update(stage='backed_up', program_authorized=True, backup_sha256=sha(before),
-                          persistent_sha256=sha(before[preserved_start(manifest, record):]))
+            record.update(stage='backed_up', program_authorized=True)
             save_json(path, record)
             return program_verified(args, tool, record, path, manifest, image, before, snapshot)
         except BaseException as error:
@@ -2141,13 +2213,20 @@ def program_verified(args, tool, record, path, manifest, image, before, snapshot
     require(sha(filename.read_bytes()) == record['uf2_sha256'], 'Private programming image changed')
     record.update(stage='programming', recovery_required=True)
     save_json(path, record)  # Durable ambiguity begins before spawning the writer.
+    if record.get('initialize_history_pending') is True:
+        require(preserved_start(manifest) == HISTORY_START and record.get('initialize_history') is True,
+                'Invalid History storage initialization authority')
+        tool.run(serial, 'erase', '-r', '0x103ea000', '0x103ec000', timeout=120)
+        before = erased_history(before)
     terminal_progress(args, 'Program firmware. Keep USB connected...')
     tool.run(serial, 'load', '--ignore-partitions', '-v', filename, timeout=120)
     terminal_progress(args, 'Verify firmware and preserved flash...')
     tool.run(serial, 'verify', filename, timeout=120)
-    after = tool.read_flash(serial, directory / 'after.bin')
+    after = read_transaction_flash(tool, serial, directory / 'after.bin', record)
     require(after[:len(image)] == image and after[preserved_start(manifest, record):] == before[preserved_start(manifest, record):],
             'Program or reserved flash readback mismatch; leave board in BOOTSEL')
+    if record.get('initialize_history_pending') is True:
+        record.update(initialize_history_pending=False, history_sha256=sha(HISTORY_ERASED))
     record.update(stage='programmed_and_flash_verified', preserved=True)
     save_json(path, record)
     record.update(stage='launching_verification_boot')
@@ -2324,6 +2403,11 @@ def recover_transaction(args):
                 'Recovery cache is incomplete or unsafe')
         files[name] = member.read_bytes()
     manifest, image = verify_local(files) if 'local-build.json' in files else verify_bundle(files, record['branch'])
+    protected = record.get('protect_history') is True
+    protected_image = preserved_start(manifest) == HISTORY_START
+    unknown_prior = record['operation'] == 'install' and 'protect_history' in record
+    require(protected == (protected_image or unknown_prior),
+            'Recovery record History storage policy does not match its verified image')
     require(manifest['source']['revision'] == record['source'] and
             candidate_asset(files, manifest)['sha256'] == record['uf2_sha256'],
             'Recovery bundle differs from original transaction')
@@ -2355,7 +2439,15 @@ def recover_transaction(args):
                                             'application_verified_maintenance_held', 'verification_release_requested', 'complete'),
                         'Programming was ambiguous. Deliberately reconnect this board in BOOTSEL for readback/recovery.')
                 return verify_application(args, tool, record, path, manifest, snapshot)
-            current = tool.read_flash(args.device, path.parent / 'recovery-readback.bin')
+            current = read_transaction_flash(tool, args.device, path.parent / 'recovery-readback.bin', record)
+            if record.get('protect_history') is True:
+                require(erased_history(current)[preserved_start(manifest, record):] ==
+                        before[preserved_start(manifest, record):], 'Reserved state differs from backup')
+                unchanged_history = sha(history_region(current)) == record.get('history_sha256')
+                initializing_blank = record.get('initialize_history_pending') is True and history_region(current) == HISTORY_ERASED
+                require(unchanged_history or initializing_blank,
+                        'History region differs from its verified readback; inspect the board and retire affected authority before recovery')
+                before = before[:HISTORY_START] + history_region(current) + before[HISTORY_END:]
             require(current[preserved_start(manifest, record):] == before[preserved_start(manifest, record):],
                     'Reserved state differs from backup; do not overwrite it or restore it blindly')
             return program_verified(args, tool, record, path, manifest, image, before, snapshot)
@@ -2403,17 +2495,13 @@ def continue_migration(args, record, path, manifest, image):
                     re.search(r'^ chipid:\s+0x' + args.device.lower() + '$', info, re.M), 'Migration BOOTSEL chip identity mismatch')
             require(shutil.disk_usage(path.parent).free >= 128 * 1024 * 1024,
                     'Need at least 128 MiB for private backup/transaction')
-            before = tool.read_flash(args.device, path.parent / 'before.bin')
+            before = read_transaction_flash(tool, args.device, path.parent / 'before.bin', record)
             with (path.parent / 'before.bin').open('rb') as backup:
                 os.fsync(backup.fileno())
             require(before[:len(old_image)] == old_image, 'Installed firmware does not match its verified CI image')
-            require(int(old_manifest['update']['application_end'], 16) <= int(manifest['update']['application_end'], 16) or
-                    before[int(manifest['update']['application_end'], 16)-0x10000000:
-                               int(old_manifest['update']['application_end'], 16)-0x10000000] ==
-                        b'\xff' * (int(old_manifest['update']['application_end'], 16)-int(manifest['update']['application_end'], 16)),
-                    'Newly reserved storage is not erased; migration is unsupported')
-            record.update(stage='backed_up', program_authorized=True, backup_sha256=sha(before),
-                          persistent_sha256=sha(before[preserved_start(manifest, record):]), manual_bootsel_required=False)
+            authorize_storage_migration(record, old_manifest, manifest, before)
+            save_upgrade_backup(record, manifest, before)
+            record.update(stage='backed_up', program_authorized=True, manual_bootsel_required=False)
             save_json(path, record)
             return program_verified(args, tool, record, path, manifest, image, before, snapshot)
     except BaseException as error:
@@ -2668,6 +2756,8 @@ def _main(argv=None, schema_bytes=None, *, human=False):
     parser.add_argument('--yes', action='store_true', help='Confirm the explicit install, upgrade, recovery or destructive erase operation')
     parser.add_argument('--software-bootsel', action='store_true',
                         help='Erase only: use guarded idle software maintenance instead of manual BOOTSEL')
+    parser.add_argument('--initialize-history-storage', action='store_true',
+                        help='Upgrade from a verified legacy image and initialize only the new 8 KiB History region')
     parser.add_argument('--replace-unidentified-application', action='store_true',
                         help='Initial installation only: explicitly replace unknown application bytes, requiring erased saved state')
     parser.add_argument('--picotool', help='Existing executable; an explicit path never triggers a fallback download')
@@ -2711,6 +2801,8 @@ def _main(argv=None, schema_bytes=None, *, human=False):
         require(args.local_variant is None or args.local_build is not None, '--local-variant applies only to --local-build; retained bundles select their own verified engine')
         require(not args.bundle or not (args.version or args.stable or args.local_build or args.local_bundle),
                 '--bundle cannot be combined with another image selector')
+        require(not args.initialize_history_storage or args.operation == 'upgrade',
+                '--initialize-history-storage applies only to a verified legacy upgrade')
         require(not args.replace_unidentified_application or args.operation == 'install',
                 'Replacing unidentified application bytes is an explicit initial-install operation only')
         require(args.installed_bundle is None or args.operation == 'upgrade',
@@ -2944,6 +3036,8 @@ def continue_with_serial_access(retry, argv):
                 arguments += [option, str(value)]
         if args.sudo_picotool:
             arguments.append('--sudo-picotool')
+        if getattr(args, 'initialize_history_storage', False):
+            arguments.append('--initialize-history-storage')
         if args.replace_unidentified_application:
             arguments.append('--replace-unidentified-application')
     else:

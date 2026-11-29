@@ -1810,7 +1810,7 @@ os.execv(sys.argv[3], sys.argv[3:])
         self.assertIn('existing saved state',str(caught.exception))
         record_path = Path(caught.exception.result['transaction'])
         backup = record_path.parent / 'before.bin'
-        self.assertEqual(backup.read_bytes(),b'F' * installer.FLASH_SIZE)
+        self.assertEqual(backup.read_bytes(), installer.erased_history(b'F' * installer.FLASH_SIZE))
         self.assertEqual(backup.stat().st_uid,os.geteuid())
         self.assertEqual(backup.stat().st_mode & 0o777,0o600)
         self.assertEqual(installer.decode(record_path.read_bytes())['backup_sha256'],installer.sha(backup.read_bytes()))
@@ -3123,6 +3123,55 @@ class ControlSnapshotTransitionTests(unittest.TestCase):
     def test_unknown_contract_refuses_without_legacy_capture(self):
         with self.assertRaisesRegex(installer.Refusal, 'Unknown control contract'):
             self.capture(upgrade=True, wrong=True)
+
+
+class HistoryLayoutTests(unittest.TestCase):
+    def test_explicit_legacy_migration_and_irreversible_boundary(self):
+        prior = {'update': {'application_end': '103ec000'}}
+        candidate = {'update': {'application_end': '103ea000'}}
+        flash = bytearray(b'\xff' * installer.FLASH_SIZE)
+        flash[installer.HISTORY_START:installer.HISTORY_END] = b'v' * (8192)
+        flash[installer.HISTORY_END] = 29  # Old UDP settings must survive.
+        with self.assertRaisesRegex(installer.Refusal, 'initialize-history-storage'):
+            installer.authorize_storage_migration({}, prior, candidate, flash)
+        record = {'initialize_history': True, 'protect_history': True}
+        installer.authorize_storage_migration(record, prior, candidate, flash)
+        self.assertTrue(record['initialize_history_pending'])
+        installer.save_upgrade_backup(record, candidate, flash)
+        redacted = installer.erased_history(flash)
+        self.assertEqual(record['backup_sha256'], installer.sha(redacted))
+        self.assertEqual(record['history_sha256'], installer.sha(b'v' * 8192))
+        self.assertEqual(redacted[installer.HISTORY_END:], flash[installer.HISTORY_END:])
+        self.assertEqual(installer.history_region(redacted), b'\xff' * 8192)
+        with self.assertRaisesRegex(installer.Refusal, 'History enrollment journal'):
+            installer.require_storage_transition(candidate, prior)
+        with self.assertRaisesRegex(installer.Refusal, 'verified legacy layout'):
+            installer.authorize_storage_migration({'initialize_history': True}, candidate, candidate, flash)
+
+    def test_programming_readback_redacts_retained_history(self):
+        secret = b'commissioned secret'
+        flash = b'\xff' * installer.HISTORY_START + secret
+        flash = flash.ljust(installer.FLASH_SIZE, b'\xff')
+        def read(serial, destination):
+            destination.write_bytes(flash)
+            return flash
+        tool = SimpleNamespace(read_flash=read)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'before.bin'
+            observed = installer.read_transaction_flash(tool, SERIAL, path, {'protect_history': True})
+            self.assertEqual(observed, flash)
+            self.assertNotIn(secret, path.read_bytes())
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_manifest_refuses_mixed_contract_and_boundary(self):
+        schema = installer.decode(installer.SCHEMA.read_bytes())['properties']['update']
+        common = {'ordinary_update_erases_settings': False, 'whole_flash_erase_required': False,
+                  'unset_frequency_transmits': False, 'first_frequency_save_enables_schedule': False,
+                  'rollback': 'hold'}
+        for version, address in ((2, '103ec000'), (3, '103ea000')):
+            installer.schema_check(dict(common, storage_contract=version, application_end=address), schema)
+            with self.assertRaises(installer.Refusal):
+                installer.schema_check(dict(common, storage_contract=5-version, application_end=address), schema)
 
 
 class SharedDeviceLockTests(unittest.TestCase):

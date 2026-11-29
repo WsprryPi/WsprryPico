@@ -116,6 +116,12 @@ ResetResult ResetCoordinator::resume() {
             return ResetResult::StorageFault;
         }
     }
+    // Incomplete Provisioning/Full reset intent is durable independently of History.
+    // Repeat this check even when resuming after a later checkpoint.
+    if (level != ResetLevel::Access && !targets_.erase_history()) {
+        scrub(record);
+        return ResetResult::TargetFault;
+    }
     if (record.reset.phase == ResetPhase::AccessReset) {
         if (level == ResetLevel::Full &&
             (!targets_.erase_operational() || !targets_.operational_erased())) {

@@ -11,14 +11,6 @@ class Scheduler {
     void poll();
     void gps_position(std::optional<time::gps::Position> position) { gps_position_ = position; }
     std::optional<Config> station_snapshot(const Config&) const;
-    struct TransmissionStation {
-        std::array<char, 7> locator{};
-        bool gps = false;
-        std::uint64_t position_raw_ns = 0;
-    };
-    std::optional<TransmissionStation> transmission_station(std::string_view job) const {
-        return job == last_job_ ? prepared_station_ : std::nullopt;
-    }
     bool idle() const;
     std::uint64_t message_lead_ns() const;
     std::optional<std::uint64_t> next_message_start() const;
@@ -112,7 +104,7 @@ class Scheduler {
     bool poll_message();
     bool finish_message_pause();
     bool prepare_frame(const encoding::WsprFrame& frame, std::uint64_t slot,
-                       const std::array<std::uint64_t, 4>& tones);
+                       const std::array<std::uint64_t, 4>& tones, execution::NativeFrame context);
     void cancel_pair(execution::ErrorCode reason);
     void poll_pair();
     enum class GraySelection { Ordinary, Morning, Evening, LocationUnavailable, TimeUnavailable };
@@ -128,13 +120,13 @@ class Scheduler {
     }
     std::optional<std::uint64_t> next_message_candidate(const execution::ClockSnapshot&) const;
     std::optional<time::gps::Position> gps_position_;
-    std::optional<TransmissionStation> prepared_station_;
     struct Pair {
         encoding::WsprPlan plan;
         std::uint64_t second_slot, config_sequence, renew_at, anchor_utc, anchor_monotonic,
             anchor_uncertainty;
         execution::ClockSnapshot mapping;
         std::array<std::uint64_t, 4> tones;
+        execution::NativeFrame context;
         unsigned frame = 0;
     };
     std::optional<Pair> pair_;

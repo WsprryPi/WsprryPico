@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "logging/clock_state.hpp"
 #include "logging/gps_record.hpp"
-#include "logging/transmission_record.hpp"
 #include "logging/udp_sender.hpp"
 
 #include <cassert>
@@ -11,47 +10,6 @@ using namespace wsprrypico;
 using Clock = execution::ClockState;
 
 int main() {
-    {
-        const auto device = std::string(32, 'a'), boot = std::string(32, 'b'),
-                   job = std::string(32, 'c');
-        logging::Logger logger(device, boot, "pico.local");
-        logging::UdpSender udp(device, boot, "pico.local");
-        logger.udp_sink(udp);
-        logger.settings({true, 6});
-        logger.connected(true);
-        assert(logger.start(device, boot));
-        execution::ClockSnapshot clock;
-        clock.state = Clock::Holdover;
-        clock.utc_now_ns = 1'800'000'000'000'000'000ULL;
-        clock.monotonic_now_ns = 100'000'000'000ULL;
-        clock.sync_age_ns = 5'000'000'000ULL;
-        clock.uncertainty_ns = 123456;
-        clock.model_generation = 9;
-        logging::TransmissionRecord record{job,
-                                           "gps",
-                                           clock.utc_now_ns + 2'000'000'000ULL,
-                                           clock,
-                                           {"EM18IG", "gps", 90'000'000'000ULL},
-                                           {"gps", -20000, 42, 80'000'000'000ULL, 500}};
-        logging::record_transmission(logger, record);
-        assert(logger.queued() == 3 && udp.queued() == 0);
-        assert(logger.front().find("TX_TIME") != std::string_view::npos);
-        assert(logger.front().find("source=gps age_ns=5000000000 uncertainty_ns=123456 model=9") !=
-               std::string_view::npos);
-        logger.consume();
-        assert(logger.front().find("locator=EM18IG source=gps fix_raw_ns=90000000000") !=
-               std::string_view::npos);
-        logger.consume();
-        assert(logger.front().find("source=gps ppb=-20000 generation=42 "
-                                   "observed_raw_ns=80000000000 uncertainty_ppb=500") !=
-               std::string_view::npos);
-        logger.consume();
-        record.station = {"unknown", "controller_encoded", 0};
-        logging::record_transmission(logger, record);
-        logger.consume();
-        assert(logger.front().find("locator=unknown source=controller_encoded") !=
-               std::string_view::npos);
-    }
     {
         const auto device = std::string(32, 'a'), boot = std::string(32, 'b');
         logging::Logger logger(device, boot, "pico.local");

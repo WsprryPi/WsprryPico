@@ -201,3 +201,10 @@ Postboot verification compares saved suspension strictly when a standalone confi
 ### Shared runtime locks on Linux
 
 The standalone installer opens existing serial locks without `O_CREAT`, which Linux `fs.protected_regular` can refuse for a different owner in the shared sticky directory. A missing lock is created exclusively; a concurrent creator is followed by one no-follow reopen. The inode and foreign ownership are preserved, exclusive nonblocking locking is unchanged, and only the current owner's regular lock can have its mode adjusted. No lock deletion or system protection change is a recovery step. Pi runtime lease callers must follow the same open-existing rule for cross-user handoff.
+
+
+## History storage transition
+
+Storage contract 3 moves the exclusive application end to `0x103ea000`. The new 8 KiB reservation is independent of the existing UDP logging and other saved regions. The first upgrade from an independently verified legacy image requires `--initialize-history-storage`. The verified legacy image, existing preserved regions, and exact board must be admitted before the installer erases the new reservation. Preserve the reservation byte-for-byte on subsequent upgrades. The installer excludes it from retained flash readback artifacts and binds recovery to the observed region digest.
+
+The supported installer refuses a downgrade that returns the region to application space. Retire the affected Pi authorities before any raw recovery that can restore earlier keys or counters. Recommission with fresh assignments and keys after rollback-capable recovery.

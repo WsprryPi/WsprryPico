@@ -326,14 +326,15 @@ std::optional<Value> Value::get(std::string_view key) const {
     }
     return std::nullopt;
 }
-std::optional<Value> parse(InputView payload, unsigned maximum_depth) {
+namespace {
+std::optional<Value> parse_shape(InputView payload, char shape, unsigned maximum_depth) {
     if (!maximum_depth || maximum_depth > 16 || payload.empty() || payload.size() > 65536 ||
         !utf8(payload))
         return std::nullopt;
     std::size_t p = 0;
     whitespace(payload, p);
     auto start = p;
-    if (p == payload.size() || payload[p] != '{' ||
+    if (p == payload.size() || payload[p] != shape ||
         !value(payload, p, 1, true, maximum_depth))
         return std::nullopt;
     auto end = p;
@@ -342,6 +343,14 @@ std::optional<Value> parse(InputView payload, unsigned maximum_depth) {
         return std::nullopt;
     return Value{payload.substr(start, end - start)};
 }
+} // namespace
+std::optional<Value> parse(InputView payload, unsigned maximum_depth) {
+    return parse_shape(payload, '{', maximum_depth);
+}
+std::optional<Value> parse_array(InputView payload, unsigned maximum_depth) {
+    return parse_shape(payload, '[', maximum_depth);
+}
+
 std::string quote(std::string_view s) {
     std::string out = "\"";
     constexpr char digits[] = "0123456789abcdef";

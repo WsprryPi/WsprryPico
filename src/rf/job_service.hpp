@@ -286,6 +286,16 @@ struct MessagePresentation {
     std::uint32_t repeat_count = 0;
     bool operator==(const MessagePresentation&) const = default;
 };
+struct NativeFrame {
+    std::uint64_t first_utc_ns;
+    std::uint8_t index, count;
+    std::array<char, 12> call{};
+    std::array<char, 6> grid{};
+    std::uint32_t dial_hz{};
+    std::uint8_t power_dbm{}, type{};
+    std::uint64_t payload{};
+    bool operator==(const NativeFrame&) const = default;
+};
 struct Job {
     std::string job_id;
     std::string profile = "rf-events/1";
@@ -294,6 +304,8 @@ struct Job {
     EventList events;
     bool allow_frequency_adjustment = false;
     std::optional<MessagePresentation> message = {};
+
+    std::optional<NativeFrame> native_frame = {};
 
     bool operator==(const Job&) const = default;
 };
@@ -330,6 +342,8 @@ struct LocalStartConditions {
 };
 
 enum class ChainPhase { Unspecified, Inactive, Waiting, Lead, Rf, Tail, Fault, Selecting };
+// Per-job selector evidence. IDs 1..5 are the configured, verified outputs.
+inline constexpr std::uint8_t selector_unknown = 0, selector_unused = 6;
 struct EngineReport {
     EngineState state = EngineState::Idle;
     bool output_active = false;
@@ -339,6 +353,7 @@ struct EngineReport {
     // may follow nominal waveform completion. This is local execution evidence.
     std::optional<std::uint64_t> tail_deadline_monotonic_ns = {};
     int filter_selector = -1; // -1 inactive, -2 unknown; snapshot with RF state.
+    std::uint8_t frame_selector = selector_unknown;
 };
 
 struct FrequencyAdjustment {
@@ -794,13 +809,6 @@ class JobService {
     void freeze_pair_calibration(bool freeze) {
         engine_.freeze_pair_calibration(freeze);
     }
-    using ArmObserver = void (*)(const Job&, const ArmBody&, const ClockSnapshot&,
-                                  std::string_view principal, void*);
-    // Application provenance only. It does not affect the job digest, replay
-    // admission, the RF interrupt path, or launch authorization.
-    void arm_observer(ArmObserver observer, void* context) {
-        arm_observer_ = observer; arm_observer_context_ = context;
-    }
     std::string calibration_status() const {
         return engine_.calibration_status(clock_.snapshot().monotonic_now_ns);
     }
@@ -818,6 +826,13 @@ class JobService {
     }
     std::uint64_t start_resolution_ns() const {
         return engine_.start_resolution_ns();
+    }
+    std::string_view boot_id() const { return boot_id_; }
+    using CompletionObserver = void (*)(const Job&, std::uint64_t occurrence,
+        std::uint64_t planned, std::optional<std::uint64_t> started, std::uint64_t terminal, std::uint8_t selector, void*);
+    void completion_observer(CompletionObserver observer, void* context) {
+        completion_observer_ = observer;
+        completion_context_ = context;
     }
     using TerminalObserver = void (*)(const TerminalRecord&, void*);
     void terminal_observer(TerminalObserver observer, void* context) {
@@ -849,6 +864,7 @@ class JobService {
         ClockSnapshot clock_snapshot;
         bool scheduled_locally = false;
         std::optional<std::uint64_t> launch_monotonic_ns = {};
+        std::uint64_t occurrence = 0;
     };
     struct RetainedJob {
         std::string job_id;
@@ -882,7 +898,7 @@ class JobService {
     ErrorCode validate_arm(const ArmBody& arm, const ClockSnapshot& now,
                            std::uint64_t& start_monotonic_ns) const;
     void expire_resources(std::uint64_t monotonic_now_ns);
-    void record_terminal(State state, ErrorCode error, std::uint64_t now_ns);
+    void record_terminal(State state, ErrorCode error, std::uint64_t now_ns, std::uint8_t selector = selector_unknown);
     void clear_job();
     void release_execution_input();
     void touch_terminal(std::string_view job_id);
@@ -916,14 +932,15 @@ class JobService {
     bool ready_ = false;
     bool output_inhibited_ = false;
     std::uint64_t maintenance_deadline_ns_ = 0;
-    ArmObserver arm_observer_ = nullptr;
-    void* arm_observer_context_ = nullptr;
     bool update_verification_ = false;
     ExecutionVerifier arm_verifier_ = nullptr;
     const void* arm_verifier_context_ = nullptr;
     std::string pad_job_;
     PadObservation accepted_pad_;
     SynthesisObservation accepted_synthesis_;
+    CompletionObserver completion_observer_ = nullptr;
+    void* completion_context_ = nullptr;
+    std::uint64_t occurrence_ = 0;
     TerminalObserver terminal_observer_ = nullptr;
     void* terminal_context_ = nullptr;
 };

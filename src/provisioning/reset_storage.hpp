@@ -3,6 +3,7 @@
 #include "provisioning/reset.hpp"
 #include "standalone/ntp_retention.hpp"
 #include "standalone/storage.hpp"
+namespace wsprrypico::history { class BootJournal; }
 namespace wsprrypico::logging {
 class UdpStore;
 }
@@ -21,6 +22,8 @@ class ResetStorageTargets final : public ResetTargets {
     void udp_logging(logging::UdpStore& store) {
         udp_ = &store;
     }
+    void history_journal(history::BootJournal& journal) { history_ = &journal; }
+    bool erase_history() override;
     Activity activity() const override {
         return activity_(context_);
     }
@@ -37,6 +40,7 @@ class ResetStorageTargets final : public ResetTargets {
     }
 
   private:
+    history::BootJournal* history_ = nullptr;
     logging::UdpStore* udp_ = nullptr;
     standalone::Store& store_;
     standalone::Flash& flash_;

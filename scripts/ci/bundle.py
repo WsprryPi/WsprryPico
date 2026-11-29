@@ -26,8 +26,9 @@ PROFILES = {
     'consumer': {'target': 'WsprryPico', 'engine': 'pio-dma', 'role': 'uninhibited'},
     'inhibited-regression': {'target': 'WsprryPico-Inhibited', 'engine': 'simulator', 'role': 'inhibited'},
 }
-APPLICATION_END = 0x103ec000
-SUPPORTED_APPLICATION_ENDS = {APPLICATION_END, 0x103ee000, 0x103f0000}
+APPLICATION_END = 0x103ea000
+CURRENT_STORAGE_CONTRACTS = {APPLICATION_END: 3, 0x103ec000: 2}
+SUPPORTED_APPLICATION_ENDS = {*CURRENT_STORAGE_CONTRACTS, 0x103ee000, 0x103f0000}
 MAX_FILE = 64 * 1024 * 1024
 SCHEMA = Path(__file__).with_name('release-manifest-2.schema.json')
 CONSUMER_OVERLAYS = {'cyw43-tx-overlay/cyw43_ll.c',
@@ -53,7 +54,9 @@ def testing_metadata(source):
         'protocols': ['USB-Management/1', 'Consumer-Radio/1', 'Field-GATT/1'],
         'api': ['Wsprry-Control/1'],
         'storage': {'configuration': 1, 'saved_progress_read': [1, 2, 3],
-                    'layout': '80 KiB reserved; application ends at 0x103ec000; E10 is SDK workaround only',
+                    'layout': ('88 KiB reserved; application ends at 0x103ea000; E10 is SDK workaround only'
+                               if source_application_end(source) == APPLICATION_END else
+                               '80 KiB reserved; application ends at 0x103ec000; E10 is SDK workaround only'),
                     'policy': 'Preserving update; no whole-flash erase. Downgrade preservation unqualified.'},
         'companion': {'software_tested_revision': read_json(ROOT / 'scripts/ci/inputs.json')['companion'],
                       'historical_drive_acceptance_pico': 'd6de1f3cf14dc49266c4401c3bca91b8ce9da688',
@@ -335,6 +338,8 @@ def inspect_profile(directory, identifier, version, source, picotool='picotool',
 
 def create(deployment, audit, source, version, selected, checks, build_inputs):
     require(selected == ['consumer'], 'Only the generic consumer image may be deployed')
+    application_end = source_application_end(source)
+    require(application_end in CURRENT_STORAGE_CONTRACTS, 'Unsupported current deployment storage layout')
     basename = f'WsprryPico-{version}-pico2_w.uf2'
     shutil.copyfile(audit / 'consumer/WsprryPico.uf2', deployment / basename)
     (audit / 'build-inputs.json').write_text(json.dumps(build_inputs, indent=2) + '\n')
@@ -363,7 +368,8 @@ def create(deployment, audit, source, version, selected, checks, build_inputs):
         'checks': checks, 'build_inputs': build_inputs,
         'assets': [descriptor(path, deployment) for path in sorted(deployment.iterdir())],
         'audit_assets': [descriptor(path, audit) for path in sorted(audit.rglob('*')) if path.is_file()],
-        'update': {'storage_contract': 2, 'application_end': f'{APPLICATION_END:x}', 'ordinary_update_erases_settings': False,
+        'update': {'storage_contract': CURRENT_STORAGE_CONTRACTS[application_end],
+                   'application_end': f'{application_end:x}', 'ordinary_update_erases_settings': False,
                    'usb_maintenance': 1, 'postboot_verification': 1,
                    'whole_flash_erase_required': False,
                    'unset_frequency_transmits': False, 'first_frequency_save_enables_schedule': False,

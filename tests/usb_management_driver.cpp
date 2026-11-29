@@ -1,6 +1,9 @@
 // Hardware-free production-pair harness. stdin/stdout carry only UMP1 bytes;
 // adapters use volatile in-process flash and no network or Pico SDK facilities.
 #include "network/local_usb_api.hpp"
+#include "history/enrollment.hpp"
+#include "history_fixture_crypto.hpp"
+#include "provisioning/local_access.hpp"
 #include "network_diagnostics_fixture.hpp"
 #include "provisioning/local_settings.hpp"
 #include "standalone/dry_run_engine.hpp"
@@ -77,6 +80,13 @@ std::uint64_t monotonic(void*) {
 struct Identity : execution::IdentitySource {
     std::string new_boot_id() override {
         return std::string(32, 'b');
+    }
+};
+struct HistoryRandom : provisioning::RandomSource {
+    std::uint8_t next = 0;
+    bool fill(std::span<std::uint8_t> bytes) override {
+        std::fill(bytes.begin(), bytes.end(), ++next);
+        return true;
     }
 };
 struct Network : network::NetworkControl {
@@ -172,9 +182,21 @@ int main() {
     browser.logging_service(udp_logger);
     network::LocalUsbApi api(browser);
     usb::TimeExchange time(arbiter, monotonic, nullptr);
+    Flash history_flash;
+    history::BootJournal journal(history_flash);
+    if (!journal.load())
+        return 2;
+    HistoryRandom random;
+    history::Id history_device{}, history_boot{};
+    if (!history::parse_hex(device, history_device) || !history::parse_hex(service.boot_id(), history_boot))
+        return 2;
+    history::UsbEnrollment enrollment(journal, history_device, random, &testing::history_mac);
     usb::ManagementEndpoint endpoint(
         device, service.status().boot_id, "usb-pair-host-harness",
         [&](const network::HttpRequest& request, std::uint64_t transaction) {
+            if (history::UsbEnrollment::owns(request.path))
+                return enrollment.handle(request, transaction >> 31, history_boot, true,
+                                         scheduler.idle(), "field", "Fixture LAN", "example");
             if (request.path.starts_with("/api/usb/v1/time/"))
                 return time.handle(request, transaction);
             if (request.path == "/api/usb/v1/ap") {

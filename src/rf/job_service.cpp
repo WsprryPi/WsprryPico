@@ -546,7 +546,8 @@ Response JobService::dispatch(Request& request, LoadPurpose purpose) {
             record_terminal(State::Failed, error, now.monotonic_now_ns);
             return reject(error);
         }
-        if (arm_observer_) arm_observer_(*job_, *body, now, request.principal, arm_observer_context_);
+        if (occurrence_ != UINT64_MAX)
+            arm_->occurrence = ++occurrence_;
         if (arm_->scheduled_locally)
             release_execution_input();
         return response;
@@ -735,7 +736,7 @@ void JobService::poll() {
             engine_.output_active()) {
             record_terminal(State::Failed, ErrorCode::OutputStateUnknown, now.monotonic_now_ns);
         } else {
-            record_terminal(State::Complete, ErrorCode::None, now.monotonic_now_ns);
+            record_terminal(State::Complete, ErrorCode::None, now.monotonic_now_ns, report.frame_selector);
         }
     } else if (arm_ && job_ &&
                now.monotonic_now_ns >=
@@ -794,6 +795,7 @@ void JobService::reset() {
     state_ = State::Empty;
     const auto previous_boot_id = boot_id_;
     boot_id_ = identities_.new_boot_id();
+    occurrence_ = 0;
     ready_ = valid_id(boot_id_) && boot_id_ != previous_boot_id && stopped;
     if (!ready_) {
         state_ = State::Failed;
@@ -950,12 +952,18 @@ void JobService::expire_resources(std::uint64_t monotonic_now_ns) {
     engine_.calibration_boundary();
 }
 
-void JobService::record_terminal(State state, ErrorCode error, std::uint64_t now_ns) {
+void JobService::record_terminal(State state, ErrorCode error, std::uint64_t now_ns, std::uint8_t selector) {
     state_ = state;
     terminal_records_.push_front(TerminalRecord{job_ ? job_->job_id : std::string{}, state, now_ns,
                                                 engine_.output_active(), error});
     if (terminal_observer_)
         terminal_observer_(terminal_records_.front(), terminal_context_);
+    if (completion_observer_ && state == State::Complete && error == ErrorCode::None &&
+        !terminal_records_.front().output_active && job_ && arm_ && owner_ &&
+        owner_->principal == "standalone-local") {
+        completion_observer_(*job_, arm_->occurrence, arm_->start_utc_ns, arm_->launch_monotonic_ns,
+                             now_ns, selector, completion_context_);
+    }
     if (job_) {
         // Reconstruct the fixed LOAD reply fields on replay instead of keeping
         // a full Response (including unused clock/status storage) per job.

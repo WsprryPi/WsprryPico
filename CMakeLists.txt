@@ -141,6 +141,9 @@ add_library(wsprrypico_core
     src/standalone/config.cpp
     src/standalone/frequency_policy_engine.cpp
     src/standalone/storage.cpp
+    src/history/boot_journal.cpp
+    src/history/sender.cpp
+    src/history/enrollment.cpp
     src/standalone/progress.cpp
     src/standalone/scheduler.cpp
     src/rf/calibration.cpp
@@ -289,6 +292,11 @@ if(WSPRRY_PICO_BUILD_TESTS)
     target_link_libraries(pico_reference_capture_tests PRIVATE wsprrypico_core)
     target_compile_options(pico_reference_capture_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
     add_test(NAME pico_reference_capture COMMAND pico_reference_capture_tests)
+    add_executable(history_boot_journal_tests tests/history_boot_journal_tests.cpp)
+    target_link_libraries(history_boot_journal_tests PRIVATE wsprrypico_core)
+    target_compile_options(history_boot_journal_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+    add_test(NAME history_boot_journal_tests COMMAND history_boot_journal_tests)
+
     add_executable(udp_logging_tests tests/udp_logging_tests.cpp)
     target_link_libraries(udp_logging_tests PRIVATE wsprrypico_core)
     target_compile_options(udp_logging_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)

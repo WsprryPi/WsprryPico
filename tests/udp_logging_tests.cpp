@@ -41,6 +41,12 @@ int main() {
         return true;
     });
     assert(sent == 1 && sender.counters().locally_submitted == 1);
+    for (const auto state : {"armed", "Armed"}) {
+        assert(!export_safe_pico("JOB_STATE", state));
+        logger.event(6, "JOB_STATE", state, 0);
+        assert(sender.queued() == 0);
+    }
+
     for (unsigned i = 0; i < 20; ++i)
         logger.event(6, "USB_STATE", "USB control connection changed", 1);
     assert(sender.queued() == 16 && sender.counters().overflow == 4);

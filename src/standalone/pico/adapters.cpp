@@ -89,11 +89,13 @@ FlashResources flash_resources() {
     return flash_counters;
 }
 bool PicoFlash::read(std::size_t offset, std::span<std::uint8_t> data) {
-    const auto storage_size = region_ == Region::UdpLogging ? flash_layout::udp_logging_size
+    const auto storage_size = region_ == Region::History ? flash_layout::history_size
+                              : region_ == Region::UdpLogging ? flash_layout::udp_logging_size
                               : region_ == Region::Ntp      ? flash_layout::ntp_size
                               : region_ == Region::Progress ? flash_layout::progress_size
                                                             : flash_layout::standalone_size;
-    const auto flash_base = region_ == Region::UdpLogging ? flash_layout::udp_logging_base
+    const auto flash_base = region_ == Region::History ? flash_layout::history_base
+                            : region_ == Region::UdpLogging ? flash_layout::udp_logging_base
                             : region_ == Region::Ntp      ? flash_layout::ntp_base
                             : region_ == Region::Progress ? flash_layout::progress_base
                                                           : flash_layout::standalone_base;
@@ -106,11 +108,13 @@ bool PicoFlash::read(std::size_t offset, std::span<std::uint8_t> data) {
     return call.finish(true);
 }
 bool PicoFlash::erase(std::size_t offset) {
-    const auto storage_size = region_ == Region::UdpLogging ? flash_layout::udp_logging_size
+    const auto storage_size = region_ == Region::History ? flash_layout::history_size
+                              : region_ == Region::UdpLogging ? flash_layout::udp_logging_size
                               : region_ == Region::Ntp      ? flash_layout::ntp_size
                               : region_ == Region::Progress ? flash_layout::progress_size
                                                             : flash_layout::standalone_size;
-    const auto flash_base = region_ == Region::UdpLogging ? flash_layout::udp_logging_base
+    const auto flash_base = region_ == Region::History ? flash_layout::history_base
+                            : region_ == Region::UdpLogging ? flash_layout::udp_logging_base
                             : region_ == Region::Ntp      ? flash_layout::ntp_base
                             : region_ == Region::Progress ? flash_layout::progress_base
                                                           : flash_layout::standalone_base;
@@ -138,11 +142,13 @@ bool PicoFlash::erase(std::size_t offset) {
         std::all_of(bytes, bytes + FLASH_SECTOR_SIZE, [](auto b) { return b == 255; }));
 }
 bool PicoFlash::program(std::size_t offset, std::span<const std::uint8_t> page) {
-    const auto storage_size = region_ == Region::UdpLogging ? flash_layout::udp_logging_size
+    const auto storage_size = region_ == Region::History ? flash_layout::history_size
+                              : region_ == Region::UdpLogging ? flash_layout::udp_logging_size
                               : region_ == Region::Ntp      ? flash_layout::ntp_size
                               : region_ == Region::Progress ? flash_layout::progress_size
                                                             : flash_layout::standalone_size;
-    const auto flash_base = region_ == Region::UdpLogging ? flash_layout::udp_logging_base
+    const auto flash_base = region_ == Region::History ? flash_layout::history_base
+                            : region_ == Region::UdpLogging ? flash_layout::udp_logging_base
                             : region_ == Region::Ntp      ? flash_layout::ntp_base
                             : region_ == Region::Progress ? flash_layout::progress_base
                                                           : flash_layout::standalone_base;

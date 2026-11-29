@@ -28,6 +28,7 @@ class ResetTargets {
     virtual bool clear_profile(ProfileStore& profiles, ProfileSource target) {
         return profiles.select(target);
     }
+    virtual bool erase_history() { return true; }
     virtual bool erase_operational() = 0;
     virtual bool operational_erased() const = 0;
     virtual bool erase_bonds() = 0;

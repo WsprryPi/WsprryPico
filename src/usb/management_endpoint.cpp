@@ -210,10 +210,24 @@ bool ManagementEndpoint::dispatch() {
     // HTTP tasks use bit 63; USB owns bit 62 with a disjoint bounded generation.
     transaction_ = (1ULL << 62) | (generation_ << 31) | static_cast<unsigned>(sequence);
     pending_ = true;
-    // Parsed input and its credential-bearing pages are released before the
-    // application allocates its response. A request owns only one body copy.
+    const bool enrollment_secret = request.path == "/api/usb/v1/history-enrollment/install";
+    if (enrollment_secret) {
+        for (std::size_t offset = 0; offset < input_.size();) {
+            const auto page = input_.mutable_at(offset);
+            volatile std::uint8_t* data = page.data();
+            for (std::size_t i = 0; i < page.size(); ++i)
+                data[i] = 0;
+            offset += page.size();
+        }
+    }
+    // Parsed input is released before the application allocates its response.
     clear_input();
     auto response = handler_(request, transaction_);
+    if (enrollment_secret) {
+        volatile char* bytes = request.body.data();
+        for (std::size_t i = 0; i < request.body.size(); ++i)
+            bytes[i] = 0;
+    }
     const auto status = response.status;
     return respond(status, std::move(response), true);
 }

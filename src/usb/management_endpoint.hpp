@@ -25,6 +25,12 @@ class ManagementEndpoint {
         : device_(std::move(device)), boot_(std::move(boot)), firmware_(std::move(firmware)),
           handler_(std::move(handler)), finish_(std::move(finish)) {}
     void connect(std::string session);
+    void rebind_boot(std::string_view boot) {
+        if (boot_ != boot) {
+            disconnect();
+            boot_ = boot;
+        }
+    }
     void disconnect();
     void poll(std::uint64_t now_ms);
     std::size_t receive(std::span<const std::uint8_t>, std::uint64_t now_ms);

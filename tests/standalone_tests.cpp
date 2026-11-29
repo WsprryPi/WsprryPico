@@ -11,6 +11,7 @@
 #include "rf/inhibited_rf_engine.hpp"
 #include "runtime/json.hpp"
 #include "runtime/memory_budget.hpp"
+#include "history_fixture_crypto.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1252,6 +1253,89 @@ void gps_daylight_scheduler_tests() {
                     CHECK(!service.status().owner_id && !engine.output_active());
             }
 }
+// Drive the native scheduler and terminal observer with the fixture clock and RF engine.
+void history_run(std::string_view pi, std::string call, std::string grid, char boot, unsigned generation, unsigned count) {
+    history::Id device{};
+    history::BootRecord scope{};
+    CHECK(history::parse_hex(std::string(32, '1'), device));
+    CHECK(history::parse_hex(pi, scope.enrollment.pi));
+    CHECK(history::parse_hex(std::string(32, '3'), scope.enrollment.assignment));
+    CHECK(history::parse_hex(std::string(32, boot), scope.boot));
+    scope.enrollment.epoch = 1;
+    scope.generation = generation;
+    scope.enrollment.key.fill(0x55);
+    history::Sender sender(device, &testing::history_mac);
+    sender.scope(&scope);
+    MemoryFlash flash;
+    standalone::Store store(flash);
+    auto config = scheduled_config();
+    config.callsign = call;
+    config.locator = grid;
+    config.schedules = {{240, 0}, {240, 120}};
+    CHECK(store.load() && store.save(config));
+    Clock clock;
+    constexpr auto second = 1'000'000'000ULL;
+    clock.advance(236 * second);
+    struct SelectorFixture : Engine {
+        std::uint8_t first_selector = execution::selector_unknown;
+        execution::EngineReport poll(std::uint64_t now) override {
+            auto report = Engine::poll(now);
+            if (report.state == execution::EngineState::Complete)
+                report.frame_selector = began == 2 ? 5 : first_selector;
+            return report;
+        }
+    } engine;
+    if (count == 2) engine.first_selector = 2;
+    else if (call == "AA0NT") engine.first_selector = execution::selector_unused;
+    struct FixtureIdentity : Identity {
+        explicit FixtureIdentity(char token) : token(token) {}
+        std::string new_boot_id() override { return std::string(32, token); }
+        char token;
+    } identity(boot);
+    execution::JobService service(clock, engine, identity);
+    service.completion_observer(+[](const execution::Job& job, std::uint64_t occurrence,
+                                    std::uint64_t slot, std::optional<std::uint64_t> started,
+                                    std::uint64_t end, std::uint8_t selector, void* ctx) {
+        static_cast<history::Sender*>(ctx)->capture(job, occurrence, slot, started, end, selector);
+    }, &sender);
+    standalone::Scheduler scheduler(store, service);
+    scheduler.poll();
+    if (count == 1) {
+        // The accepted frame must survive a station edit before its terminal callback.
+        config.callsign = "K1ABC";
+        CHECK(store.save(config));
+    }
+    std::string packet, ack;
+    const auto send = +[](void* out, std::string_view bytes) { *static_cast<std::string*>(out) = bytes; };
+    // Keep Station unavailable through every terminal callback, including both evictions.
+    const unsigned ticks = 116 + 120 * (count - 1);
+    for (unsigned tick = 0; tick < ticks; ++tick) {
+        clock.advance(second);
+        scheduler.poll();
+        sender.poll(tick * 1000, false, send, &packet);
+        CHECK(packet.empty());
+    }
+    CHECK(engine.began == count);
+    CHECK(sender.count() == std::min<std::size_t>(count, history::Sender::capacity));
+    // Virtual time advances one second per opportunity. A dropped ACK leaves the
+    // original record in the production retry queue for a later poll.
+    std::uint64_t now = ticks * 1000;
+    for (unsigned attempt = 0; attempt <= count + 2; ++attempt) {
+        packet.clear();
+        sender.poll(now, true, send, &packet);
+        now += 1000;
+        if (packet.empty())
+            break;
+        std::cout << packet << std::endl;
+        CHECK(std::getline(std::cin, ack));
+        if (ack != "drop")
+            CHECK(sender.acknowledge(ack));
+    }
+    CHECK(sender.count() == 0);
+    packet.clear();
+    sender.poll(now + 60'000, true, send, &packet);
+    CHECK(packet.empty());
+}
 void paired_scheduler_tests() {
     constexpr std::uint64_t ns = 1'000'000'000ULL, duration = 110'592'000'000ULL;
     for (const bool crosses_sunrise : {true, false}) {
@@ -1301,17 +1385,6 @@ void paired_scheduler_tests() {
         Identity identity;
         execution::JobService service(clock, engine, identity);
         standalone::Scheduler scheduler(store, service);
-        std::vector<standalone::Scheduler::TransmissionStation> recorded_stations;
-        struct RecordContext {
-            standalone::Scheduler* scheduler;
-            std::vector<standalone::Scheduler::TransmissionStation>* records;
-        } record_context{&scheduler, &recorded_stations};
-        service.arm_observer([](const execution::Job& job, const execution::ArmBody&,
-                               const execution::ClockSnapshot&, std::string_view, void* p) {
-            auto& c = *static_cast<RecordContext*>(p);
-            if (const auto station = c.scheduler->transmission_station(job.job_id))
-                c.records->push_back(*station);
-        }, &record_context);
         if (fault == 11)
             scheduler.gps_position(time::gps::Position{390'000'000, -940'000'000, clock.value.monotonic_now_ns});
         scheduler.poll();
@@ -1327,8 +1400,6 @@ void paired_scheduler_tests() {
         scheduler.poll();
         CHECK(engine.began == 1);
         if (fault == 11) {
-            CHECK(recorded_stations.size() == 1 && recorded_stations[0].gps);
-            CHECK(std::string(recorded_stations[0].locator.data()) == "EM39AA");
             scheduler.gps_position(time::gps::Position{400'000'000, -940'000'000, clock.value.monotonic_now_ns});
             CHECK(store.config()->locator == "EM18IG"); // Manual settings remain independent.
         }
@@ -1367,11 +1438,6 @@ void paired_scheduler_tests() {
         if (fault == 0 || fault == 11) {
             CHECK(engine.prepared == 2 && engine.began == 1);
             CHECK(engine.job.events.size() == 162 && engine.job.total_duration_ns == duration);
-            if (fault == 11) {
-                CHECK(recorded_stations.size() == 2);
-                CHECK(std::string(recorded_stations[1].locator.data()) == "EM39AA");
-                CHECK(recorded_stations[1].position_raw_ns == recorded_stations[0].position_raw_ns);
-            }
             for (unsigned i = 0; i < 162; ++i) {
                 const auto& event = engine.job.events[i];
                 CHECK(event.offset_ns == (std::uint64_t{i} * 2'048'000'000ULL + 1) / 3);
@@ -1539,7 +1605,19 @@ void paired_scheduler_tests() {
     }
 }
 } // namespace
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--history-pair") {
+        history_run(argv[2], "PJ4/AA0NT", "EM18IG", 'a', 1, 2);
+        history_run(argv[2], "AA0NT", "EM18IG", 'b', 2, 1);
+        history_run(argv[2], "AA0NT/Q", "EM18", 'c', 3, 1);
+        history_run(argv[2], "<AA0NT>", "EM18IG", 'd', 4, 1);
+        return 0;
+    }
+    if (argc == 3 && std::string_view(argv[1]) == "--history-overflow") {
+        history_run(argv[2], "AA0NT", "EM18IG", 'e', 5, 130);
+        return 0;
+    }
+    CHECK(argc == 1);
     unsigned calls = 0;
     auto probe = [&](std::size_t bytes) {
         ++calls;

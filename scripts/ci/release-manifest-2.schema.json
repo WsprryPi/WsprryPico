@@ -506,9 +506,7 @@
         "storage_contract"
       ],
       "properties": {
-        "application_end": {
-          "const": "103ec000"
-        },
+        "application_end": {},
         "ordinary_update_erases_settings": {
           "const": false
         },
@@ -532,10 +530,30 @@
           "minLength": 1,
           "maxLength": 200000
         },
-        "storage_contract": {
-          "const": 2
+        "storage_contract": {}
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "storage_contract": {
+              "const": 2
+            },
+            "application_end": {
+              "const": "103ec000"
+            }
+          }
+        },
+        {
+          "properties": {
+            "storage_contract": {
+              "const": 3
+            },
+            "application_end": {
+              "const": "103ea000"
+            }
+          }
         }
-      }
+      ]
     },
     "qualification": {
       "type": "object",
@@ -605,16 +623,28 @@
           ]
         },
         "storage": {
-          "const": {
-            "configuration": 1,
-            "saved_progress_read": [
-              1,
-              2,
-              3
-            ],
-            "layout": "80 KiB reserved; application ends at 0x103ec000; E10 is SDK workaround only",
-            "policy": "Preserving update; no whole-flash erase. Downgrade preservation unqualified."
-          }
+          "enum": [
+            {
+              "configuration": 1,
+              "saved_progress_read": [
+                1,
+                2,
+                3
+              ],
+              "layout": "80 KiB reserved; application ends at 0x103ec000; E10 is SDK workaround only",
+              "policy": "Preserving update; no whole-flash erase. Downgrade preservation unqualified."
+            },
+            {
+              "configuration": 1,
+              "saved_progress_read": [
+                1,
+                2,
+                3
+              ],
+              "layout": "88 KiB reserved; application ends at 0x103ea000; E10 is SDK workaround only",
+              "policy": "Preserving update; no whole-flash erase. Downgrade preservation unqualified."
+            }
+          ]
         },
         "companion": {
           "type": "object",

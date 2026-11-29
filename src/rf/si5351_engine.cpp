@@ -478,7 +478,9 @@ bool Engine::output_active() const {
 }
 execution::EngineReport Engine::report() const {
     return {state_, output_active(), launch_ns_,
-            phase_, tail_ns_,        filters_ ? filters_->observation() : -1};
+            phase_, tail_ns_, filters_ ? filters_->observation() : -1,
+            state_ == execution::EngineState::Complete
+                ? (filters_ ? filters_->frame_selector() : execution::selector_unused) : execution::selector_unknown};
 }
 void Engine::inhibit_output() {
     inhibited_ = true;

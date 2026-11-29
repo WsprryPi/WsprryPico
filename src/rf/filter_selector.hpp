@@ -35,6 +35,9 @@ class FilterSelector {
     bool deactivate();
     bool activate();
     bool verify() const;
+    std::uint8_t frame_selector() const {
+        return required() ? verified_id_ : execution::selector_unused;
+    }
     bool required() const {
         return settings_.required;
     }
@@ -62,6 +65,7 @@ class FilterSelector {
   private:
     const hardware::FilterSettings& settings_;
     FilterOutputs* outputs_;
+    std::uint8_t verified_id_ = execution::selector_unknown;
     int selected_ = -1;
     bool initialized_ = false, inactive_ = false, verified_ = false;
 };

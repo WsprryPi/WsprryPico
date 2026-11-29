@@ -38,6 +38,7 @@ bool FilterSelector::initialize() {
     return inactive_;
 }
 bool FilterSelector::prepare(const execution::Job& job, const Plan& plan) {
+    verified_id_ = execution::selector_unknown;
     if (!initialized_ || !inactive_ || job.events.size() != plan.count)
         return false;
     FilterCoverage coverage(settings_);
@@ -59,6 +60,7 @@ bool FilterSelector::deactivate() {
     return inactive_;
 }
 bool FilterSelector::prepare_frequencies(std::span<const execution::FrequencyAdjustment> points) {
+    verified_id_ = execution::selector_unknown;
     if (!initialized_ || !inactive_ || points.empty())
         return false;
     FilterCoverage coverage(settings_);
@@ -77,6 +79,7 @@ bool FilterSelector::activate() {
         return false;
     inactive_ = false;
     verified_ = outputs_->activate(unsigned(selected_));
+    verified_id_ = verified_ ? settings_.outputs[selected_].id : execution::selector_unknown;
     return verified_;
 }
 bool FilterSelector::verify() const {

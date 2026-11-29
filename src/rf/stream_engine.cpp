@@ -227,6 +227,8 @@ execution::EngineReport StreamEngine::fail(std::uint64_t now_ns, const char* rea
 execution::EngineReport StreamEngine::poll(std::uint64_t now_ns) {
     auto result = poll_impl(now_ns);
     result.filter_selector = filter_observation_;
+    if (result.state == execution::EngineState::Complete)
+        result.frame_selector = filters_ ? filters_->frame_selector() : execution::selector_unused;
     return result;
 }
 execution::EngineReport StreamEngine::poll_impl(std::uint64_t now_ns) {

@@ -326,6 +326,7 @@ void completion_and_cleanup() {
         REQUIRE(hw.trace[0].first == "rf-off" && hw.trace[1].first == "amp-off" &&
                 hw.trace[2].first == "filter-off" && hw.trace[3].first == "halt");
         REQUIRE(report.filter_selector == (fail_cleanup ? -2 : -1));
+        if (!fail_cleanup) REQUIRE(filters.frame_selector() == settings.outputs[0].id);
         REQUIRE(sink.output_active() == fail_cleanup);
     }
 }

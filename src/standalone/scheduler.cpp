@@ -336,11 +336,13 @@ void Scheduler::poll() {
     }
     last_frame_count_ = plan->count;
     last_frame_ = 1;
-    prepared_station_.emplace();
-    std::copy_n(station->locator.data(), station->locator.size(), prepared_station_->locator.begin());
-    prepared_station_->gps = c.gps && c.gps->location == hardware::GpsSettings::Location::Gps;
-    prepared_station_->position_raw_ns = prepared_station_->gps ? gps_position_->observed_raw_ns : 0;
     service_.freeze_pair_calibration(plan->count == 2);
+    execution::NativeFrame context{};
+    // wspr_plan validated these exact station tokens before admission.
+    std::copy(station->callsign.begin(), station->callsign.end(), context.call.begin());
+    std::copy(station->locator.begin(), station->locator.end(), context.grid.begin());
+    context.dial_hz = *dial;
+    context.power_dbm = static_cast<std::uint8_t>(station->power_dbm);
     if (plan->count == 2)
         pair_ = Pair{*plan,
                      final_slot,
@@ -350,8 +352,8 @@ void Scheduler::poll() {
                      now.monotonic_now_ns,
                      now.uncertainty_ns,
                      now,
-                     *tones};
-    if (!prepare_frame(plan->frames[0], candidate, *tones))
+                     *tones, context};
+    if (!prepare_frame(plan->frames[0], candidate, *tones, context))
         pair_.reset();
 }
 std::uint64_t Scheduler::message_lead_ns() const {
@@ -640,8 +642,15 @@ bool Scheduler::poll_message() {
     return true;
 }
 bool Scheduler::prepare_frame(const encoding::WsprFrame& frame, std::uint64_t slot,
-                              const std::array<std::uint64_t, 4>& tones) {
+                              const std::array<std::uint64_t, 4>& tones, execution::NativeFrame context) {
     execution::Job job{id(slot), "rf-events/1", "wspr", frame_duration, {}, true};
+    const bool second = pair_ && pair_->frame == 1;
+    context.first_utc_ns = second ? slot - slot_duration : slot;
+    context.index = second ? 2 : 1;
+    context.count = pair_ ? 2 : 1;
+    context.type = static_cast<std::uint8_t>(frame.type);
+    context.payload = frame.payload;
+    job.native_frame = context;
     if (!job.events.reserve(162)) {
         last_error_ = execution::ErrorCode::InternalError;
         (void)request("RELEASE");
@@ -733,7 +742,7 @@ void Scheduler::poll_pair() {
         return;
     last_frame_ = 2;
     pair_->frame = 1;
-    if (!prepare_frame(pair_->plan.frames[1], slot, pair_->tones))
+    if (!prepare_frame(pair_->plan.frames[1], slot, pair_->tones, pair_->context))
         pair_.reset();
 }
 std::string Scheduler::status(const execution::ServiceStatus* observation) const {

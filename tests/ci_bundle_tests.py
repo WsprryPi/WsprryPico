@@ -360,11 +360,7 @@ class BundleTests(unittest.TestCase):
                     GITHUB_RUN_ID='1', GITHUB_RUN_ATTEMPT='1')
         with patch.dict(os.environ, env):
             bundle.create(self.deploy, self.audit, self.source, self.version, ['consumer'], self.checks, self.inputs)
-        # Synthetic payload represents the frozen source, including during an
-        # uncommitted layout migration. The creator still emits the current boundary.
         self.created_boundary = bundle.read_json(self.deploy / 'release-manifest.json')['update']['application_end']
-        self.mutate_manifest(lambda v: v['update'].update(application_end=f'{bundle.source_application_end(self.source):x}'))
-        self.reseal()
 
     def verify(self, **kwargs):
         # Synthetic fixture has no ELF. Actual image inspection is mandatory in
@@ -596,10 +592,11 @@ class BundleTests(unittest.TestCase):
 
 
     def test_layout_is_bound_to_frozen_source(self):
-        self.assertEqual(self.created_boundary, '103ec000')
+        self.assertEqual(self.created_boundary, f'{bundle.source_application_end(self.source):x}')
         manifest = bundle.read_json(self.deploy / 'release-manifest.json')
         self.assertEqual(manifest['schema_version'], 2)
-        self.assertEqual(manifest['update']['storage_contract'], 2)
+        self.assertEqual(manifest['update']['storage_contract'],
+                         3 if bundle.source_application_end(self.source) == bundle.APPLICATION_END else 2)
         self.verify()
         # A schema-valid contract-2 manifest must still match its frozen source.
         with patch.object(bundle, 'source_application_end', return_value=0x103ee000):

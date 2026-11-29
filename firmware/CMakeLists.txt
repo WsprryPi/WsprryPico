@@ -33,6 +33,7 @@ foreach(image IN LISTS wsprry_application_images)
         ../src/standalone/pico/main.cpp ../src/standalone/pico/adapters.cpp
         ../src/time/pico/gps_input.cpp
         ../src/standalone/pico/net_trace.cpp
+        ../src/standalone/pico/history.cpp
         ../src/hardware/pico/amplifier_output.cpp
         ../src/hardware/pico/filter_outputs.cpp
         pico_adapters.cpp usb_descriptors.c ../src/usb/transport.cpp)

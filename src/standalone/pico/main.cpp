@@ -1,5 +1,6 @@
+#include "history/enrollment.hpp"
+#include "standalone/pico/history.hpp"
 #include "application/resources.hpp"
-#include "logging/transmission_record.hpp"
 #include "logging/gps_record.hpp"
 #include "time/pico/gps_input.hpp"
 #include "network/control.hpp"
@@ -665,6 +666,10 @@ int main() {
         },
         &bond_store, &ntp_retention);
     reset_targets.udp_logging(udp_store);
+    static wsprrypico::standalone::PicoFlash history_flash(
+        wsprrypico::standalone::PicoFlash::Region::History);
+    static wsprrypico::history::BootJournal history_journal(history_flash);
+    reset_targets.history_journal(history_journal);
     static wsprrypico::provisioning::ResetCoordinator reset_coordinator(
         access_store, profile_store, reset_targets, local_identity);
 #ifdef WSPRRY_PICO_JOURNAL_FAULT_FIXTURE
@@ -783,30 +788,6 @@ int main() {
     logger.udp_sink(udp_sender);
     browser_api.udp_logging_service(udp_store, udp_sender);
     logger.event(5, "BOOT", "Application started", time_us_64() * 1000ULL);
-    struct TransmissionContext {
-        wsprrypico::logging::Logger* logger;
-        wsprrypico::time::ControllerTimeArbiter* time;
-        wsprrypico::standalone::Scheduler* scheduler;
-        wsprrypico::standalone::FrequencyPolicyEngine* engine;
-    };
-    static TransmissionContext transmission_context{&logger, &time_arbiter, &scheduler, &policy_engine};
-    service.arm_observer([](const wsprrypico::execution::Job& job, const wsprrypico::execution::ArmBody& arm,
-        const wsprrypico::execution::ClockSnapshot& clock, std::string_view principal, void* p) {
-        const auto& c = *static_cast<TransmissionContext*>(p);
-        const auto source = c.time->status().source;
-        constexpr std::array<std::string_view, 6> names{"none", "sntp", "controller", "browser", "gps", "disagreement"};
-        wsprrypico::logging::TransmissionRecord record{job.job_id, names[unsigned(source)], arm.start_utc_ns,
-            clock, {"unknown", "controller_encoded", 0}, {"manual", 0, 0, 0, 0}};
-        const auto station = principal == "standalone-local"
-            ? c.scheduler->transmission_station(job.job_id)
-            : std::optional<wsprrypico::standalone::Scheduler::TransmissionStation>{};
-        if (station)
-            record.station = {station->locator.data(), station->gps ? "gps" : "manual", station->position_raw_ns};
-        if (const auto correction = c.engine->prepared_correction())
-            record.correction = {correction->automatic ? "gps" : "manual", correction->ppb,
-                correction->generation, correction->observed_raw_ns, correction->uncertainty_ppb};
-        wsprrypico::logging::record_transmission(*c.logger, record);
-    }, &transmission_context);
     auto logged_activity = service.activity();
     wsprrypico::logging::ClockStateLogger clock_logger;
     auto logged_config = store.config_sequence();
@@ -973,6 +954,51 @@ int main() {
                 (access_store.state() == wsprrypico::provisioning::AccessStoreState::Healthy &&
                  access_store.record() && !access_store.record()->reset.pending()));
     };
+    using wsprrypico::history::Id;
+    using wsprrypico::history::Sender;
+    using wsprrypico::history::UsbEnrollment;
+    using wsprrypico::standalone::PicoHistoryRoute;
+    Id history_device{}, history_boot{};
+    std::string history_boot_text(service.boot_id());
+    (void)wsprrypico::history::parse_hex(identities.device_id(), history_device);
+    (void)wsprrypico::history::parse_hex(service.boot_id(), history_boot);
+    (void)history_journal.load();
+    static UsbEnrollment history_usb(history_journal, history_device, random_source, &PicoHistoryRoute::mac);
+    static PicoHistoryRoute history_route;
+    static std::unique_ptr<Sender> history_sender;
+    bool history_generation_verified = false, history_generation_attempted = false;
+    bool history_route_ready = false, history_lost_before_allocation = false;
+    std::uint64_t history_revision_seen = 0, history_net_seen = UINT64_MAX, history_check_ms = 0;
+    const auto history_profile = [&]() -> std::string_view {
+        using Source = wsprrypico::provisioning::RuntimeSource;
+        const auto source = runtime_profile.source();
+        if (source == Source::Factory)
+            return "factory";
+        return source == Source::Provisioned || source == Source::ConsumerPreClock ? "field" : "";
+    };
+    const auto history_flash_idle = [&]() {
+        if (!local_usb_ready() || reset_coordinator.blocks_admission() || bootstrap.setup_pending() ||
+            browser_api.mutation_pending() || !scheduler.idle() || store.message_in_flight() ||
+            scheduler.message_pause_pending())
+            return false;
+        const auto utc = service.clock_snapshot().utc_now_ns;
+        const auto near = [&](std::optional<std::uint64_t> next, std::uint64_t lead) {
+            return next && (*next <= utc || *next - utc <= lead);
+        };
+        return !near(scheduler.next_wspr_start(), 20'000'000'000ULL) &&
+               !near(scheduler.next_message_start(), scheduler.message_lead_ns() + 2'000'000'000ULL);
+    };
+#ifdef WSPRRY_PICO_STANDALONE_RF
+    service.completion_observer(
+        +[](const wsprrypico::execution::Job& job, std::uint64_t occurrence, std::uint64_t planned,
+            std::optional<std::uint64_t> started, std::uint64_t terminal, std::uint8_t selector, void* context) {
+            if (!history_sender) {
+                *static_cast<bool*>(context) = true;
+                return;
+            }
+            history_sender->capture(job, occurrence, planned, started, terminal, selector);
+        }, &history_lost_before_allocation);
+#endif
     static wsprrypico::usb::Maintenance usb_maintenance(
         service, identities.device_id(), service.status().boot_id,
         [&] {
@@ -995,6 +1021,26 @@ int main() {
             using namespace wsprrypico;
             if (!local_usb_ready())
                 return network::http_error(503, "usb_control_unavailable");
+            if (UsbEnrollment::owns(request.path)) {
+                Id live{};
+                if (!wsprrypico::history::parse_hex(service.boot_id(), live))
+                    return network::http_error(503, "usb_control_unavailable");
+                const auto before = history_journal.record() ? history_journal.record()->revision : 0;
+                auto response = history_usb.handle(request, transaction >> 31, live,
+                    history_generation_verified, history_flash_idle() && !history_profile().empty(),
+                    history_profile(), network.station_ssid(), network.station_credential());
+                const auto after = history_journal.record() ? history_journal.record()->revision : 0;
+                if (before != after) {
+                    history_generation_attempted = false;
+                    history_generation_verified = history_journal.record() &&
+                        !history_journal.record()->retiring && history_journal.record()->boot == live;
+                    history_route_ready = false;
+                    history_check_ms = 0;
+                    if (history_sender)
+                        history_sender->scope(history_generation_verified ? &*history_journal.record() : nullptr);
+                }
+                return response;
+            }
             if (request.path == "/api/usb/v1/maintenance" ||
                 request.path == "/api/usb/v1/maintenance/finish")
                 return usb_maintenance.handle(request, transaction);
@@ -2257,6 +2303,60 @@ int main() {
                          !boot_recovery && !reset_coordinator.pending() && udp_store.healthy() &&
                              network.link_up(),
                          network.udp_generation());
+        {
+            const auto now_ms = time_us_64() / 1000ULL;
+            if (service.boot_id() != history_boot_text) {
+                history_boot_text = service.boot_id();
+                (void)wsprrypico::history::parse_hex(history_boot_text, history_boot);
+                history_usb.invalidate();
+                usb_management.rebind_boot(history_boot_text);
+                history_generation_verified = history_generation_attempted = history_route_ready = false;
+                if (history_sender)
+                    history_sender->scope(nullptr);
+                history_check_ms = 0;
+            }
+            if (now_ms >= history_check_ms) {
+                history_check_ms = now_ms + 1000;
+                if (history_journal.state() == wsprrypico::history::BootJournal::State::Retiring &&
+                    !history_generation_attempted && history_flash_idle()) {
+                    history_generation_attempted = true;
+                    (void)history_journal.resume_retirement();
+                }
+                if (history_journal.state() == wsprrypico::history::BootJournal::State::Installed &&
+                    !history_generation_attempted && !history_generation_verified && history_flash_idle()) {
+                    history_generation_attempted = true;
+                    // A fresh process never adopts an old scope even if the random ID repeats.
+                    history_generation_verified = history_journal.reserve(history_boot);
+                }
+                const auto& record = history_journal.record();
+                if (history_generation_verified && record && !history_sender &&
+                    wsprrypico::execution::memory_admitted(sizeof(Sender), 41 * 1024)) {
+                    history_sender.reset(new (std::nothrow) Sender(history_device, &PicoHistoryRoute::mac));
+                    if (history_sender) {
+                        history_sender->scope(&*record);
+                        if (history_lost_before_allocation)
+                            history_sender->unknown_coverage();
+                        history_lost_before_allocation = false;
+                    }
+                }
+                history_route_ready = history_generation_verified && record && !record->retiring;
+                if (history_sender)
+                    history_sender->scope(history_route_ready ? &*record : nullptr);
+                if (history_route_ready) {
+                    const auto& enrollment = record->enrollment;
+                    history_route_ready = history_usb.route_digest(enrollment.key, history_profile(),
+                        network.station_ssid(), network.station_credential()) == enrollment.route;
+                }
+                history_revision_seen = record ? record->revision : 0;
+                history_net_seen = network.udp_generation();
+            }
+            const auto& record = history_journal.record();
+            const bool routed = history_route_ready && record && record->revision == history_revision_seen &&
+                                history_net_seen == network.udp_generation() && local_usb_ready() &&
+                                !reset_coordinator.blocks_admission() && network.link_up();
+            history_route.poll(history_sender.get(), record ? &record->enrollment : nullptr,
+                               now_ms, routed, network.udp_generation());
+        }
         const auto cache_now = monotonic_now(nullptr);
         if (gps_opened && !gps_clock_fault && !boot_recovery && !reset_coordinator.pending() &&
             store.config() && !scheduler.hardware_restart_required() &&
@@ -2561,8 +2661,10 @@ int main() {
         if (log_activity.state != logged_activity.state ||
             log_activity.owned != logged_activity.owned ||
             log_activity.output_active != logged_activity.output_active) {
-            logger.event(log_activity.state == wsprrypico::execution::State::Failed ? 3 : 6, "JOB_STATE",
-                         wsprrypico::execution::state_name(log_activity.state), log_mono, log_utc);
+            if (log_activity.state != wsprrypico::execution::State::Armed)
+                logger.event(log_activity.state == wsprrypico::execution::State::Failed ? 3 : 6,
+                             "JOB_STATE", wsprrypico::execution::state_name(log_activity.state),
+                             log_mono, log_utc);
             logged_activity = log_activity;
         }
         clock_logger.observe(logger, log_clock, log_mono);
