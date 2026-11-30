@@ -142,10 +142,7 @@ Include failed RF-off with a writable expander (no selector write permitted), fa
 
 Boundary fixtures must cover 0/16/17 I²C ranges, exactly eight channel labels, missing/extra labels, channel 0/1/8/9, byte -1/0/255/256, null versus omitted assignments, and variant/address endpoints plus out-of-range addresses. Retain GPIO 5/6-output and 10/11-range boundary coverage. Include duplicate names, wrong numeric types, fractions/exponents, unexpected keys, malformed compact tuples, maximum valid name lengths, and request/response byte limits. Labels identify channels by their fixed array position; require unique channel labels within that array, independently of unique range names. Zero ranges may be saved even with required policy, but grant no transmission admission.
 
-Both actual production source-pair integration suites in WsprryPi's `.github/workflows/debian-non-hardware.yml` are mandatory:
-
-- `wtp-network-loopback`: `wtp-network-runtime-test`, `wtp-network-interop-test`, and `wtp-config-interop-test`.
-- `wtp-usb-management-pair`: build the actual Pico `usb_management_driver`, run `wtp-usb-pair-client-build` and `wtp-usb-management-test`, and run `WsprryPi-UI/tests/wtp_usb_pair_test.js` through the production pair.
+Run both production suites using the [Pi/Pico source-pair checks](README.md#production-pipico-source-pair-checks) in the development guide and the full recipes in WsprryPi's `.github/workflows/debian-non-hardware.yml`.
 
 Select exact intended candidate sources and pinned dependencies explicitly. Failed, cancelled, timed-out, or skipped required checks remain unresolved. Report source revisions, tested uncommitted changes, exact commands/results, and relevant CI links. Companion updates must be available on the intended paired refs before claiming delivery there.
 
