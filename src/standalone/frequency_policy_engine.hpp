@@ -124,6 +124,7 @@ class FrequencyPolicyEngine final : public execution::RfEngine {
     execution::EngineReport poll(std::uint64_t now) override {
         return engine_.poll(now);
     }
+    execution::EngineReport observe(std::uint64_t now) override { return engine_.observe(now); }
     bool disable(std::uint64_t deadline) override {
         return engine_.disable(deadline);
     }

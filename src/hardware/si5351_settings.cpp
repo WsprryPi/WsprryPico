@@ -157,10 +157,12 @@ Si5351Allocation validate_si5351(const PinPlan& plan, const Si5351Settings& sett
         result.error = error;
         return result;
     }
-    auto complete = plan;
-    for (unsigned i = 0; i < filters.output_count; ++i)
-        complete.lpf.push_back(filters.outputs[i].gp);
-    result.pins = validate(complete);
+    result.pins = validate(with_filter_pins(plan, filters));
+    if (filters.i2c && plan.i2c_pair == filters.i2c->pair &&
+        filters.i2c->address == settings.address) {
+        result.error = "i2c_address_conflict";
+        return result;
+    }
     if (plan.engine != PinPlan::Engine::I2c) {
         result.error = "inactive_si5351";
         return result;

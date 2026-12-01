@@ -21,7 +21,8 @@ struct Completion {
     std::array<char,12> call{};
     std::array<char,6> grid{};
     Mode mode{};
-    std::uint8_t type{}, frame_index{}, frame_count{}, dbm{}, placement_present{}, selector{};
+    std::uint8_t type{}, frame_index{}, frame_count{}, dbm{}, placement_present{};
+    std::uint16_t selector{};
 };
 
 class Sender {
@@ -33,7 +34,7 @@ class Sender {
     Sender(Id device, Mac mac) : device_(device), mac_(mac) {}
     void scope(const BootRecord* record);
     void capture(const execution::Job&, std::uint64_t occurrence, std::uint64_t planned,
-                 std::optional<std::uint64_t> started, std::uint64_t terminal, std::uint8_t selector);
+                 std::optional<std::uint64_t> started, std::uint64_t terminal, std::uint16_t selector);
     void complete(const Completion&);
     void lost_capture();
     void unknown_coverage() { if (scope_) note_loss(Loss::Evidence, 0); }

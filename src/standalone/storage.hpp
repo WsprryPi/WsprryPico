@@ -22,7 +22,9 @@ class Journal {
         : flash_(flash), base_(base), size_(record_size) {}
     bool load(bool reset_recovery = false);
     bool purge_history();
-    bool append(std::string_view data);
+    bool append(std::string data);
+    bool workspace_refused() const { return workspace_refused_; }
+    void clear_workspace_refusal() { workspace_refused_ = false; }
     const std::string& data() const {
         return data_;
     }
@@ -45,6 +47,7 @@ class Journal {
     bool healthy_ = false;
     std::uint64_t sequence_ = 0;
     std::size_t latest_ = 0;
+    bool workspace_refused_ = false;
     std::string data_;
 };
 class Store {
@@ -79,6 +82,10 @@ class Store {
         return message_in_flight_;
     }
     static constexpr std::size_t max_state_bytes = 1984;
+    std::optional<std::size_t> capacity_refusal() const { return capacity_refusal_; }
+    bool commit_workspace_refused() const { return config_.workspace_refused(); }
+    void clear_capacity_refusal() { capacity_refusal_.reset(); config_.clear_workspace_refusal(); }
+    std::size_t stored_bytes() const { return config_.data().size(); }
     bool purge_config_history(Flash& flash);
     void progress(Progress& value) {
         progress_ = &value;
@@ -111,6 +118,11 @@ class Store {
     }
 
   private:
+    bool fits(std::size_t bytes) const {
+        capacity_refusal_ = bytes > max_state_bytes ? std::optional(bytes) : std::nullopt;
+        return !capacity_refusal_;
+    }
+    mutable std::optional<std::size_t> capacity_refusal_;
     Journal config_, cursor_;
     logging::Settings logging_;
     hardware::FilterSettings filters_;

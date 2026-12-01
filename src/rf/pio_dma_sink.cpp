@@ -9,6 +9,17 @@ bool PioDmaSink::halt_output(std::uint64_t deadline_ns) {
     if (observation_.rf_start_ns && !observation_.rf_off_ns && hw_.rf_inactive_verified())
         observation_.rf_off_ns = hw_.now_ns();
     const bool amplifier_inactive = !amplifier_ || amplifier_->deactivate();
+    if (expander_boot()) {
+        if (auto* chip = filters_->expander()) chip->cancel();
+        // This callback has only a synchronous clamp deadline. Preserve the
+        // first cleanup entry and let an actual stop caller shorten its limit.
+        if (!cleanup_deadline_)
+            cleanup_deadline_ = I2cController::deadline(hw_.now_ns(),
+                std::min<std::uint64_t>(guard_.cleanup_timeout_ns, 100'000'000));
+        // IRQ path: independent output overrides only. Leave the DMA spans and
+        // the selector under worker ownership for deadline-bounded retirement.
+        return false;
+    }
     const bool filters_inactive = !filters_ || filters_->deactivate();
     if (observation_.enable_ns && !observation_.disable_ns && amplifier_inactive)
         observation_.disable_ns = hw_.now_ns();
@@ -20,17 +31,48 @@ bool PioDmaSink::halt_output(std::uint64_t deadline_ns) {
            filters_inactive;
 }
 
+bool PioDmaSink::finish_expander(std::uint64_t until) {
+    bool rf_off, ptt_safe, halted;
+    {
+        Guard lock(hw_);
+        hw_.force_inactive();
+        ptt_safe = !amplifier_ || amplifier_->deactivate();
+        if (ptt_safe && observation_.enable_ns && !observation_.disable_ns)
+            observation_.disable_ns = hw_.now_ns();
+        if (cleanup_deadline_) until = std::min(until, *cleanup_deadline_);
+        if (auto* chip = filters_->expander()) chip->cancel();
+        halted = hw_.halt(until);
+        rf_off = hw_.rf_inactive_verified();
+        if (rf_off && indicator_) indicator_->inactive();
+    }
+    auto* chip = filters_->expander();
+    if (!chip) return false;
+    bool idle = chip->cleanup(rf_off, ptt_safe, hw_.now_ns(), until);
+    if (!idle && chip->reopen_for_cleanup(hw_.now_ns()))
+        idle = chip->cleanup(hw_.rf_inactive_verified(), ptt_safe, hw_.now_ns(), until);
+    return halted && rf_off && ptt_safe && idle && hw_.now_ns() <= until;
+}
 bool PioDmaSink::stop(std::uint64_t deadline_ns) {
+    bool expander_stopped = false;
+    if (expander_boot()) {
+        {
+            Guard lock(hw_);
+            // Retire pending launch before releasing the IRQ guard for I2C.
+            state_ = execution::EngineState::Failed;
+        }
+        expander_stopped = finish_expander(deadline_ns);
+    }
     Guard lock(hw_);
     // Also clean no-open and partially-open paths. Never short-circuit enable
     // cleanup behind a failed open/halt or an unconfirmed RF state.
-    if (!halt_output(deadline_ns) || output_active()) {
+    if (!(expander_boot() ? expander_stopped : halt_output(deadline_ns)) || output_active()) {
         state_ = execution::EngineState::Failed;
         return false;
     }
     if (indicator_)
         indicator_->inactive();
     state_ = execution::EngineState::Idle;
+    cleanup_deadline_.reset();
     queue_ = {};
     head_ = queued_ = 0;
     tail_ = tail_submitted_ = false;
@@ -122,6 +164,8 @@ bool PioDmaSink::arm(std::uint64_t epoch, std::uint64_t start_ns, std::uint64_t 
                        hw_.now_ns() >= start_ns - preparation - 2'000'000))) {
         return false;
     }
+    if (expander_boot() && !filters_->start_selection(epoch))
+        return false;
     pad_ = hw_.verify_pad();
     pad_.epoch = epoch;
     if (pad_.rf_pin >= 0 && pad_.drive_ma < 0) {
@@ -147,7 +191,7 @@ bool PioDmaSink::arm(std::uint64_t epoch, std::uint64_t start_ns, std::uint64_t 
             return false;
         }
     }
-    const bool alarm_ok = selecting ? hw_.retry_alarm(start_ - preparation - 2'000'000, epoch_)
+    const bool alarm_ok = selecting && !expander_boot() ? hw_.retry_alarm(start_ - preparation - 2'000'000, epoch_)
                           : amplifier_lead_ns()
                               ? hw_.retry_alarm(start_ - amplifier_lead_ns() - 1'000'000, epoch_)
                               : hw_.alarm(start_, epoch_);
@@ -192,7 +236,11 @@ void PioDmaSink::event(DriverEvent event) {
             return;
         }
         start_ = target.monotonic_ns;
-        if (filters_ && filters_->required()) {
+        if (expander_boot() && filters_->required() && (!filters_ready_ || !filters_->verify())) {
+            fault("filter_settling_unconfirmed");
+            return;
+        }
+        if (!expander_boot() && filters_ && filters_->required()) {
             auto now = hw_.now_ns();
             if (!break_ns_) {
                 hw_.force_inactive();
@@ -333,7 +381,7 @@ void PioDmaSink::event(DriverEvent event) {
                                         this,
                                         [](void* context) {
                                             const auto& self = *static_cast<PioDmaSink*>(context);
-                                            return !self.filters_ || self.filters_->verify();
+                                            return !self.filters_ || self.filters_->claim_launch();
                                         }});
         if (launch == LaunchResult::Rejected) {
             failure_ = "launch_driver_rejected";
@@ -345,6 +393,7 @@ void PioDmaSink::event(DriverEvent event) {
                 fault("invalid_launch_boundary");
                 return;
             }
+            if (expander_boot()) filters_->capture_launch();
             launch_ns_ = observed;
             observation_.rf_start_ns = observed;
             start_ = *launch_ns_;
@@ -390,7 +439,7 @@ void PioDmaSink::event(DriverEvent event) {
 }
 
 void PioDmaSink::complete_rf() {
-    if (tail_deadline_ns_)
+    if (tail_deadline_ns_ || cleanup_deadline_)
         return;
     hw_.force_inactive();
     if (!hw_.rf_inactive_verified() || hw_.inhibited()) {
@@ -402,7 +451,19 @@ void PioDmaSink::complete_rf() {
     const auto now = hw_.now_ns(), dwell = amplifier_tail_ns();
     observation_.rf_off_ns = now;
     observation_.normal_rf_completion = true;
+    if (expander_boot() && launch_ns_) {
+        const auto duration = (total_ * 1000 + sample_rate / 1'000'000 / 2) / (sample_rate / 1'000'000);
+        if (now > I2cController::deadline(I2cController::deadline(*launch_ns_, duration),
+                                          execution::RfEngine::maximum_completion_acknowledgement_ns)) {
+            fault("rf_completion_acknowledgement_late");
+            return;
+        }
+    }
     if (!dwell) {
+        if (expander_boot()) {
+            normal_expander_cleanup(now);
+            return;
+        }
         if (halt_output(now))
             state_ = execution::EngineState::Complete;
         else
@@ -431,14 +492,98 @@ void PioDmaSink::finish_tail() {
             fault("tail_retry_rejected");
         return;
     }
+    if (expander_boot()) {
+        normal_expander_cleanup(now);
+        return;
+    }
     if (halt_output(now))
         state_ = execution::EngineState::Complete;
     else
         fault("tail_cleanup_failed");
 }
 
+void PioDmaSink::normal_expander_cleanup(std::uint64_t now) {
+    if (cleanup_deadline_) return;
+    const bool ptt_safe = !amplifier_ || amplifier_->deactivate();
+    if (!ptt_safe || !hw_.rf_inactive_verified()) {
+        fault("filter_cleanup_prerequisite_failed");
+        return;
+    }
+    if (observation_.enable_ns) observation_.disable_ns = now;
+    if (auto* chip = filters_->expander()) chip->cancel();
+    cleanup_deadline_ = I2cController::deadline(now, std::min<std::uint64_t>(guard_.cleanup_timeout_ns, 100'000'000));
+}
+void PioDmaSink::service_expander() {
+    auto* chip = filters_->expander();
+    if (!chip) return;
+    std::optional<ExpanderSelector::Command> command;
+    std::optional<std::uint64_t> cleanup;
+    std::uint64_t until = 0;
+    {
+        Guard lock(hw_);
+        if (state_ == execution::EngineState::Running && cleanup_deadline_)
+            cleanup = cleanup_deadline_;
+        else if (state_ == execution::EngineState::Armed && filters_->required() && !filters_ready_) {
+            const auto now = hw_.now_ns(), lead = amplifier_lead_ns();
+            const auto target = guard_.target(start_);
+            if (!target.admissible || hw_.inhibited() || !hw_.rf_inactive_verified() ||
+                (amplifier_ && amplifier_->output_active_or_unknown()) || chip->faulted()) {
+                fault("filter_prepare_inhibited");
+                return;
+            }
+            if (target.monotonic_ns < lead + filters_->preparation_ns() + 1'000'000) {
+                fault("insufficient_filter_preparation");
+                return;
+            }
+            if (now < target.monotonic_ns - lead - filters_->preparation_ns() - 1'000'000) return;
+            const auto ready_by = target.monotonic_ns - lead;
+            if (now > ready_by) {
+                fault("insufficient_filter_preparation");
+                return;
+            }
+            if (!break_ns_) {
+                if (!chip->known_idle()) {
+                    fault("filter_idle_unconfirmed");
+                    return;
+                }
+                if (const auto mid = filters_->settings().i2c->intermediate)
+                    command = chip->make_command(SelectorStage::Intermediate, *mid);
+                else
+                    break_ns_ = now;
+            }
+            if (!command && !selected_ns_ && break_ns_ &&
+                now >= I2cController::deadline(*break_ns_, filters_->release_ns()))
+                command = chip->make_command(SelectorStage::Selected, filters_->target_byte());
+            if (selected_ns_ && now >= I2cController::deadline(*selected_ns_, filters_->settle_ns()))
+                filters_ready_ = filters_->verify();
+            until = ready_by - filters_->settle_ns();
+        }
+    }
+    if (cleanup) {
+        const bool done = finish_expander(*cleanup) && !chip->faulted();
+        Guard lock(hw_);
+        state_ = done ? execution::EngineState::Complete : execution::EngineState::Failed;
+        if (!done) failure_ = "filter_idle_unconfirmed";
+        if (done) cleanup_deadline_.reset();
+    } else if (command) {
+        const auto receipt = chip->perform(*command, until);
+        Guard lock(hw_);
+        if (!chip->accept(receipt) || state_ != execution::EngineState::Armed) {
+            fault("filter_write_unconfirmed");
+            return;
+        }
+        if (command->stage == SelectorStage::Intermediate) break_ns_ = hw_.now_ns();
+        else selected_ns_ = hw_.now_ns();
+    }
+}
 SinkReport PioDmaSink::poll(std::uint64_t) {
+    if (expander_boot()) service_expander();
     Guard lock(hw_);
+    auto report = report_locked();
+    if (expander_boot() && filters_->expander()) report.expander = filters_->expander()->observation();
+    return report;
+}
+SinkReport PioDmaSink::report_locked() {
     const auto now_ns = hw_.now_ns();
     if (state_ == execution::EngineState::Running && !tail_ && hw_.stalled()) {
         fault("pio_txstall");
@@ -464,6 +609,10 @@ SinkReport PioDmaSink::poll(std::uint64_t) {
                 now_ns,     output_active(),
                 launch_ns_, execution::ChainPhase::Inactive,
                 {},         filters_ ? filters_->observation() : -1};
+    }
+    if (cleanup_deadline_ && state_ == execution::EngineState::Running) {
+        return {state_, epoch_, submitted_, total_, now_ns, output_active(), launch_ns_,
+                execution::ChainPhase::Cleanup, cleanup_deadline_, filters_->observation()};
     }
     if (tail_deadline_ns_ && state_ == execution::EngineState::Running) {
         return {state_,

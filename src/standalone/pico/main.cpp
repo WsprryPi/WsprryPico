@@ -465,7 +465,7 @@ int main() {
     static wsprrypico::hardware::PicoFilterOutputs filter_outputs(boot_filters, boot_pins);
     static wsprrypico::rf::FilterSelector filter_selector(
         boot_filters, store_loaded && store.healthy() ? &filter_outputs : nullptr);
-    const bool filters_boot_safe = filter_selector.initialize();
+    bool filters_boot_safe = !boot_filters.i2c && filter_selector.initialize();
     static wsprrypico::hardware::PicoAmplifierOutput amplifier_output(boot_pins);
     static wsprrypico::rf::AmplifierEnable amplifier_enable(
         store_loaded && store.healthy() && boot_pins.amplifier ? &amplifier_output : nullptr,
@@ -482,6 +482,7 @@ int main() {
         store.config() ? store.config()->si5351 : std::nullopt,
         store.config() && store.config()->gps && store.config()->gps->enabled &&
             store.config()->gps->pairing_qualified);
+    if (boot_filters.i2c) filters_boot_safe = filter_selector.expander_boot_ready();
 #else
     static wsprrypico::standalone::DryRunEngine engine;
 #endif
@@ -991,7 +992,7 @@ int main() {
 #ifdef WSPRRY_PICO_STANDALONE_RF
     service.completion_observer(
         +[](const wsprrypico::execution::Job& job, std::uint64_t occurrence, std::uint64_t planned,
-            std::optional<std::uint64_t> started, std::uint64_t terminal, std::uint8_t selector, void* context) {
+            std::optional<std::uint64_t> started, std::uint64_t terminal, std::uint16_t selector, void* context) {
             if (!history_sender) {
                 *static_cast<bool*>(context) = true;
                 return;

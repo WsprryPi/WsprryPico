@@ -4,42 +4,58 @@ namespace wsprrypico::rf {
 void FilterCoverage::include(std::uint64_t nominal, std::uint64_t programmed) {
     if (!settings_.required)
         return;
-    unsigned paths = 0;
-    for (unsigned i = 0; i < settings_.output_count; ++i) {
-        bool requested = false, realized = false;
-        for (unsigned j = 0; j < settings_.range_count; ++j) {
-            const auto& r = settings_.ranges[j];
-            if (r.selector != settings_.outputs[i].id)
-                continue;
-            const auto low = std::uint64_t(r.low_hz) * 1'000'000'000;
-            const auto high = std::uint64_t(r.high_hz) * 1'000'000'000;
-            requested = requested || (nominal >= low && nominal <= high);
-            realized = realized || (programmed > low && programmed < high);
+    std::bitset<256> requested, realized;
+    const auto include_range = [&](unsigned selection, unsigned low_hz, unsigned high_hz) {
+        const auto low = std::uint64_t(low_hz) * 1'000'000'000;
+        const auto high = std::uint64_t(high_hz) * 1'000'000'000;
+        if (nominal >= low && nominal <= high)
+            requested.set(selection);
+        if (programmed > low && programmed < high)
+            realized.set(selection);
+    };
+    if (settings_.i2c) {
+        for (const auto& range : settings_.i2c->ranges) {
+            if (const auto pattern = range.pattern(settings_.i2c->mode))
+                include_range(*pattern, range.low_hz, range.high_hz);
         }
-        if (requested && realized)
-            paths |= 1U << i;
+    } else {
+        for (unsigned i = 0; i < settings_.output_count; ++i) {
+            for (unsigned j = 0; j < settings_.range_count; ++j) {
+                const auto& range = settings_.ranges[j];
+                if (range.selector == settings_.outputs[i].id)
+                    include_range(i, range.low_hz, range.high_hz);
+            }
+        }
     }
-    mask_ &= paths;
+    candidates_ &= requested & realized;
     seen_ = true;
 }
 int FilterCoverage::selection() const {
     if (!settings_.required)
         return -1;
-    if (!seen_ || !mask_ || (mask_ & (mask_ - 1)))
+    if (!seen_ || candidates_.count() != 1)
         return -2;
-    for (unsigned i = 0; i < settings_.output_count; ++i)
-        if (mask_ == (1U << i))
-            return int(i);
+    for (unsigned i = 0; i < candidates_.size(); ++i)
+        if (candidates_.test(i))
+            return static_cast<int>(i);
     return -2;
 }
 bool FilterSelector::initialize() {
-    inactive_ = !outputs_ || outputs_->initialize_inactive();
+    inactive_ = !settings_.i2c && (!outputs_ || outputs_->initialize_inactive());
     initialized_ = inactive_;
     return inactive_;
 }
+bool FilterSelector::initialize_expander(I2cController& owner, bool rf_off, bool ptt_safe,
+                                         std::uint64_t until) {
+    if (!uses_expander() || expander_) return false;
+    expander_.emplace(*settings_.i2c, owner);
+    initialized_ = expander_->initialize(rf_off, ptt_safe, until);
+    return initialized_;
+}
 bool FilterSelector::prepare(const execution::Job& job, const Plan& plan) {
     verified_id_ = execution::selector_unknown;
-    if (!initialized_ || !inactive_ || job.events.size() != plan.count)
+    if (!initialized_ || output_active_or_unknown() || (expander_ && expander_->faulted()) ||
+        job.events.size() != plan.count)
         return false;
     FilterCoverage coverage(settings_);
     for (std::size_t i = 0; i < job.events.size(); ++i)
@@ -53,6 +69,8 @@ bool FilterSelector::prepare(const execution::Job& job, const Plan& plan) {
     return true;
 }
 bool FilterSelector::deactivate() {
+    if (settings_.i2c)
+        return false;
     verified_ = false;
     inactive_ =
         outputs_ ? (initialized_ ? outputs_->inactive() : outputs_->initialize_inactive()) : true;
@@ -61,7 +79,7 @@ bool FilterSelector::deactivate() {
 }
 bool FilterSelector::prepare_frequencies(std::span<const execution::FrequencyAdjustment> points) {
     verified_id_ = execution::selector_unknown;
-    if (!initialized_ || !inactive_ || points.empty())
+    if (!initialized_ || output_active_or_unknown() || (expander_ && expander_->faulted()) || points.empty())
         return false;
     FilterCoverage coverage(settings_);
     for (const auto& point : points)
@@ -83,6 +101,9 @@ bool FilterSelector::activate() {
     return verified_;
 }
 bool FilterSelector::verify() const {
+    if (uses_expander())
+        return expander_ && !expander_->faulted() &&
+               (required() ? selected_ >= 0 && expander_->verify(target_byte()) : expander_->known_idle());
     return !required() ||
            (outputs_ && verified_ && selected_ >= 0 && outputs_->verify(unsigned(selected_)));
 }

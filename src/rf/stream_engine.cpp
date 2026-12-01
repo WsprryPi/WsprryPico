@@ -207,7 +207,7 @@ bool StreamEngine::begin(const execution::Job& job, std::uint64_t start_monotoni
     launch_ns_.reset();
     if (!submit_next(0) || !submit_next(1) ||
         !sink_.arm(epoch_, start_ns_, plan_.total_samples,
-                   start_conditions_.clock ? LaunchGuard{project_clock, this, launch_deadline_ns_}
+                   start_conditions_.clock ? LaunchGuard{project_clock, this, launch_deadline_ns_, start_conditions_.cleanup_timeout_ns}
                                            : LaunchGuard{})) {
         (void)fail(start_ns_, failure_);
         return false;
@@ -220,22 +220,38 @@ execution::EngineReport StreamEngine::fail(std::uint64_t now_ns, const char* rea
     failure_ = reason;
     state_ = execution::EngineState::Failed;
     // Even when stop fails, never recycle buffers or restart without successful disable.
-    filter_observation_ = sink_.stop(now_ns) ? -1 : -2;
+    const auto until = filters_ && filters_->uses_expander()
+                           ? I2cController::deadline(now_ns, start_conditions_.cleanup_timeout_ns)
+                           : now_ns;
+    filter_observation_ = sink_.stop(until) ? -1 : -2;
     return {state_, output_active()};
 }
 
 execution::EngineReport StreamEngine::poll(std::uint64_t now_ns) {
     auto result = poll_impl(now_ns);
     result.filter_selector = filter_observation_;
+    result.expander = expander_observation_;
     if (result.state == execution::EngineState::Complete)
         result.frame_selector = filters_ ? filters_->frame_selector() : execution::selector_unused;
+    observed_ = result;
     return result;
+}
+execution::EngineReport StreamEngine::observe(std::uint64_t) {
+    if (state_ == execution::EngineState::Idle || state_ == execution::EngineState::Failed) {
+        execution::EngineReport result{state_, output_active()};
+        result.filter_selector = filters_ ? filters_->observation() : -1;
+        if (filters_ && filters_->expander()) result.expander = filters_->expander()->observation();
+        return result;
+    }
+    return observed_;
 }
 execution::EngineReport StreamEngine::poll_impl(std::uint64_t now_ns) {
     if (state_ != execution::EngineState::Armed && state_ != execution::EngineState::Running) {
+        if (filters_ && filters_->expander()) expander_observation_ = filters_->expander()->observation();
         return {state_, output_active()};
     }
     const auto report = sink_.poll(now_ns);
+    expander_observation_ = report.expander;
     filter_observation_ = report.filter_selector;
     if (report.observed_monotonic_ns) {
         if (*report.observed_monotonic_ns < now_ns) {
@@ -312,6 +328,13 @@ execution::EngineReport StreamEngine::poll_impl(std::uint64_t now_ns) {
         }
         state_ = execution::EngineState::Complete;
         return {state_, false, launch_ns_};
+    }
+    if (report.chain_phase == execution::ChainPhase::Cleanup && launch_ns_ && now_ns >= end_ns_ &&
+        report.state == execution::EngineState::Running && report.tail_deadline_monotonic_ns &&
+        *report.tail_deadline_monotonic_ns > now_ns && report.consumed_samples == plan_.total_samples &&
+        report.completed_blocks == submitted_ && waveform_.position() == plan_.total_samples) {
+        return {execution::EngineState::Running, active, launch_ns_, report.chain_phase,
+                report.tail_deadline_monotonic_ns};
     }
     if (report.chain_phase == execution::ChainPhase::Tail && report.state == execution::EngineState::Running &&
         launch_ns_ && now_ns >= end_ns_ && report.tail_deadline_monotonic_ns &&

@@ -528,7 +528,7 @@ Response JobService::dispatch(Request& request, LoadPurpose purpose) {
                                                 {&clock_, body->start_utc_ns,
                                                  std::min(body->max_start_uncertainty_ns,
                                                           config_.maximum_arm_uncertainty_ns),
-                                                 config_.maximum_holdover_age_ns});
+                                                 config_.maximum_holdover_age_ns, 0, config_.output_disable_timeout_ns});
         accepted_pad_ = engine_.pad_observation();
         if (!accepted_pad_.epoch || accepted_pad_.epoch == previous_pad.epoch)
             accepted_pad_ = {};
@@ -598,7 +598,9 @@ bool JobService::begin_maintenance() {
 }
 
 Response JobService::local_abort() {
-    poll();
+    // Act on a live job before any poll can advance its launch or PTT.
+    if (!job_ || (state_ != State::Loaded && state_ != State::Armed && state_ != State::Running))
+        poll();
     if (state_ == State::Failed || !ready_)
         return reject(ErrorCode::OutputStateUnknown);
     Response response;
@@ -751,6 +753,13 @@ void JobService::poll() {
                                ? config_.output_disable_timeout_ns
                                : RfEngine::maximum_completion_acknowledgement_ns)
                 : 0;
+        if (arm_->scheduled_locally && report.state == EngineState::Running &&
+            report.chain_phase == ChainPhase::Cleanup && report.tail_deadline_monotonic_ns) {
+            const auto until = *report.tail_deadline_monotonic_ns;
+            const auto observed = clock_.snapshot().monotonic_now_ns;
+            if (observed < until && until - observed <= config_.output_disable_timeout_ns)
+                return; // Waveform and PTT are off. Keep job ownership until the idle receipt.
+        }
         if (arm_->scheduled_locally && report.state == EngineState::Running &&
             report.chain_phase == ChainPhase::Tail && report.tail_deadline_monotonic_ns &&
             engine_.amplifier_tail_ns()) {
@@ -952,7 +961,7 @@ void JobService::expire_resources(std::uint64_t monotonic_now_ns) {
     engine_.calibration_boundary();
 }
 
-void JobService::record_terminal(State state, ErrorCode error, std::uint64_t now_ns, std::uint8_t selector) {
+void JobService::record_terminal(State state, ErrorCode error, std::uint64_t now_ns, std::uint16_t selector) {
     state_ = state;
     terminal_records_.push_front(TerminalRecord{job_ ? job_->job_id : std::string{}, state, now_ns,
                                                 engine_.output_active(), error});

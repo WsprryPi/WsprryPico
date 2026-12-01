@@ -14,6 +14,7 @@ struct LaunchGuard {
     LaunchTarget (*project)(void*) = nullptr;
     void* context = nullptr;
     std::uint64_t deadline_ns = 0; // Exclusive; zero retains strict relative bench launch.
+    std::uint64_t cleanup_timeout_ns = 100'000'000;
     [[nodiscard]] LaunchTarget target(std::uint64_t fallback) const {
         return project ? project(context) : LaunchTarget{true, fallback};
     }
@@ -31,6 +32,7 @@ struct SinkReport {
     execution::ChainPhase chain_phase = execution::ChainPhase::Unspecified;
     std::optional<std::uint64_t> tail_deadline_monotonic_ns = {};
     int filter_selector = -1;
+    std::optional<execution::ExpanderObservation> expander = {};
 };
 
 // stop() must release all submitted spans
@@ -109,6 +111,7 @@ class StreamEngine final : public execution::RfEngine {
     }
     bool begin(const execution::Job& job, std::uint64_t start_monotonic_ns) override;
     execution::EngineReport poll(std::uint64_t monotonic_now_ns) override;
+    execution::EngineReport observe(std::uint64_t) override;
     bool disable(std::uint64_t deadline_monotonic_ns) override;
     bool execution_started() const override {
         return sink_.execution_started();
@@ -128,6 +131,8 @@ class StreamEngine final : public execution::RfEngine {
     BlockSink& sink_;
     FilterSelector* filters_;
     int filter_observation_ = -1;
+    std::optional<execution::ExpanderObservation> expander_observation_;
+    execution::EngineReport observed_;
     Plan plan_{};
     Waveform waveform_;
     std::optional<execution::PayloadDigest> job_;

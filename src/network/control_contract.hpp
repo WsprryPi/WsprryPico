@@ -2,7 +2,7 @@
 #pragma once
 #include <cstddef>
 #include <string_view>
-#define WSPRRY_PICO_CONTROL_SCHEMA_SHA256 "5b239460ec4908a84e78d504b62a2f65bf81da847328ab355043715a7dee5d4f"
+#define WSPRRY_PICO_CONTROL_SCHEMA_SHA256 "48146a928c022b5582bb7e8da5213de8e9e3b3576a717bbb803224a506f4224b"
 namespace wsprrypico::network {
 inline constexpr std::string_view control_contract = "Wsprry-Control/1";
 inline constexpr std::string_view control_prefix = "/api/control/v1/";
@@ -32,7 +32,7 @@ inline std::size_t control_request_limit(std::string_view resource) {
     if (resource == "message-schedule/pause") return 2048;
     if (resource == "logging") return 512;
     if (resource == "udp-logging") return 2048;
-    if (resource == "filter-selector") return 1792;
+    if (resource == "filter-selector") return 3072;
     if (resource == "consumer/field") return 512;
     if (resource == "consumer/time/challenge") return 512;
     if (resource == "consumer/time/submit") return 512;
@@ -47,7 +47,7 @@ inline std::string_view control_descriptor(std::string_view name) {
     if (name == "gpio_drive") return R"CONTROL({"schema":"gpio-drive","read":"/api/control/v1/gpio-drive","write":"/api/control/v1/gpio-drive","method":"PUT","values":[2,4,8,12],"default":12,"units":"mA","engine":"pio","activation":"restart","config":"/api/control/v1/config","update":"/api/control/v1/config/update","update_schema":"config-update","hardware":"/api/control/v1/hardware","application":"/api/control/v1/application","progress":"/api/control/v1/progress","progress_schema":"progress"})CONTROL";
     if (name == "amplifier_enable") return R"CONTROL({"schema":"amplifier-enable","pins":"/api/control/v1/pins","validate":"/api/control/v1/pins/validate","config":"/api/control/v1/config","update":"/api/control/v1/config/update","update_schema":"config-update","hardware":"/api/control/v1/hardware","application":"/api/control/v1/application","progress":"/api/control/v1/progress","progress_schema":"progress","default_pin":null,"default_active_high":false,"activation":"restart"})CONTROL";
     if (name == "amplifier_timing") return R"CONTROL({"schema":"amplifier-timing","path":"/api/control/v1/amplifier-timing","method":"PUT","units":"ms","minimum":0,"maximum":1000,"default_lead_ms":200,"default_tail_ms":200,"activation":"restart","scope":"complete_job"})CONTROL";
-    if (name == "filter_selector") return R"CONTROL({"schema":"filter-selector","path":"/api/control/v1/filter-selector"})CONTROL";
+    if (name == "filter_selector") return R"CONTROL({"schema":"filter-selector","path":"/api/control/v1/filter-selector","backends":["gpio","i2c"],"variants":["pcf8574","pcf8574a"],"maximum_gpio_ranges":10,"maximum_i2c_ranges":16,"maximum_settings_bytes":2816,"maximum_put_bytes":3072,"maximum_get_bytes":8192})CONTROL";
     if (name == "application_resources") return R"CONTROL({"schema":"application","read":"/api/control/v1/application","station":"/api/control/v1/station","config":"/api/control/v1/config","update":"/api/control/v1/config/update","hardware":"/api/control/v1/hardware"})CONTROL";
     if (name == "configuration_updates") return R"CONTROL({"schema":"config-update","path":"/api/control/v1/config/update","method":"POST","modes":["merge"],"max_update_bytes":2048,"max_config_bytes":4096})CONTROL";
     if (name == "standalone_frequency") return R"CONTROL({"schema":"standalone-frequency","path":"/api/control/v1/standalone-frequency","method":"PUT","units":"Hz","reference":"wspr_usb_dial","activation":"next_job","default":14095600})CONTROL";

@@ -56,6 +56,7 @@ class Engine final : public execution::RfEngine {
     bool schedule(const execution::Job&, std::uint64_t, const execution::LocalStartConditions&) override;
     bool begin(const execution::Job&, std::uint64_t) override;
     execution::EngineReport poll(std::uint64_t) override;
+    execution::EngineReport observe(std::uint64_t) override { return report(); }
     bool disable(std::uint64_t deadline_ns) override;
     bool output_active() const override;
     bool execution_started() const override {
@@ -93,6 +94,10 @@ class Engine final : public execution::RfEngine {
     bool launch();
     bool transition(unsigned index);
     bool finish_rf();
+    bool expander_boot() const { return filters_ && filters_->uses_expander(); }
+    bool select_expander(bool intermediate, std::uint64_t target);
+    bool begin_cleanup();
+    std::optional<std::uint64_t> cleanup_deadline_;
     execution::EngineReport report() const;
     const Configuration configuration_;
     Device& device_;

@@ -149,7 +149,7 @@ bool Engine::schedule(const execution::Job& job, std::uint64_t start,
     return begin(job, start + conditions_.start_adjustment_ns);
 }
 bool Engine::begin(const execution::Job& job, std::uint64_t start) {
-    if (!plan_ || !primed_ || inhibited_ || background_suspended_ ||
+    if (!plan_ || !primed_ || inhibited_ || (expander_boot() && device_.bus_faulted()) || background_suspended_ ||
         state_ != execution::EngineState::Idle || plan_->digest != execution::job_digest(job) ||
         epoch_ == UINT64_MAX ||
         start > UINT64_MAX - plan_->requested_duration_ns - amplifier_tail_ns() - 1'000'000 ||
@@ -169,6 +169,8 @@ bool Engine::begin(const execution::Job& job, std::uint64_t start) {
     if (platform_.now_ns() > start - lead)
         return fail("si5351_drive_verification_late");
     ++epoch_;
+    if (expander_boot() && !filters_->start_selection(epoch_))
+        return fail("filter_idle_unconfirmed");
     synthesis_observation_ = {epoch_, platform_.now_ns(), static_cast<int>(configuration_.transmit),
                               static_cast<int>(*drive), configuration_.reference_hz};
     start_ns_ = start;
@@ -244,7 +246,7 @@ bool Engine::project_start(std::uint64_t& target) const {
 bool Engine::launch() {
     if (indicator_ && !indicator_->request_launch())
         return true; // The original UTC window, not arrival of an acknowledgement, bounds this.
-    if ((filters_ && !filters_->verify()) ||
+    if ((filters_ && !filters_->claim_launch()) ||
         (amplifier_ && amplifier_->enabled() && !amplifier_->verify_active()))
         return fail("si5351_launch_chain_changed");
     const auto deadline = add(platform_.now_ns(), transition_budget_ns);
@@ -255,6 +257,7 @@ bool Engine::launch() {
         return fail("si5351_launch_control_late");
     if (!platform_.set_gate(plan_->tone[0] != JobPlan::off))
         return fail("si5351_gate_enable_failed");
+    if (expander_boot()) filters_->capture_launch();
     launch_ns_ = completed;
     start_ns_ = completed;
     enable_command_ns_ = plan_->tone[0] != JobPlan::off ? completed : 0;
@@ -323,7 +326,7 @@ bool Engine::finish_rf() {
     // With no amplifier tail, JobService invokes bounded verified disable
     // before terminal success under the output-shutdown deadline.
     // ACK is not misreported as physical RF readback.
-    if (!amplifier_tail_ns()) {
+    if (!amplifier_tail_ns() && !expander_boot()) {
         state_ = execution::EngineState::Complete;
         return true;
     }
@@ -331,8 +334,31 @@ bool Engine::finish_rf() {
         return fail("si5351_final_shutdown_unconfirmed");
     amplifier_observation_.rf_off_ns = platform_.now_ns();
     amplifier_observation_.normal_rf_completion = true;
+    if (!amplifier_tail_ns()) return begin_cleanup();
     tail_ns_ = add(amplifier_observation_.rf_off_ns, amplifier_tail_ns());
     phase_ = execution::ChainPhase::Tail;
+    return true;
+}
+bool Engine::select_expander(bool intermediate, std::uint64_t target) {
+    auto* chip = filters_->expander();
+    if (!chip || chip->faulted() || device_.transmit_state() != ClockOutputState::RegisterDisabled ||
+        platform_.gate_active_or_unknown() || (amplifier_ && amplifier_->output_active_or_unknown()))
+        return false;
+    const auto holds = amplifier_lead_ns() + filters_->settle_ns() +
+                       (intermediate ? filters_->release_ns() : 0);
+    if (target < holds || platform_.now_ns() > target - holds) return false;
+    if (intermediate && !chip->known_idle()) return false;
+    if (intermediate && !filters_->settings().i2c->intermediate) return true;
+    const auto command = chip->make_command(intermediate ? SelectorStage::Intermediate : SelectorStage::Selected,
+        intermediate ? *filters_->settings().i2c->intermediate : filters_->target_byte());
+    return chip->accept(chip->perform(command, target - holds));
+}
+bool Engine::begin_cleanup() {
+    if (amplifier_ && !amplifier_->deactivate()) return fail("si5351_amplifier_disable_failed");
+    amplifier_observation_.disable_ns = platform_.now_ns();
+    if (!cleanup_deadline_)
+        cleanup_deadline_ = add(platform_.now_ns(), std::min<std::uint64_t>(conditions_.cleanup_timeout_ns, 100'000'000));
+    phase_ = execution::ChainPhase::Cleanup;
     return true;
 }
 execution::EngineReport Engine::poll(std::uint64_t) {
@@ -345,6 +371,11 @@ execution::EngineReport Engine::poll(std::uint64_t) {
         return report();
     }
     auto now = platform_.now_ns();
+    if (expander_boot() && (state_ == execution::EngineState::Armed || state_ == execution::EngineState::Running) &&
+        (device_.bus_faulted() || !filters_->expander() || filters_->expander()->faulted())) {
+        fail("filter_controller_unavailable");
+        return report();
+    }
     if (state_ == execution::EngineState::Armed) {
         std::uint64_t projected{};
         if (!project_start(projected)) {
@@ -359,7 +390,7 @@ execution::EngineReport Engine::poll(std::uint64_t) {
             const auto due =
                 start_ns_ - std::min(start_ns_, amplifier_lead_ns() + filter_preparation_ns());
             if (!release_ns_ && now >= due) {
-                if (!filters_->deactivate()) {
+                if (!(expander_boot() ? select_expander(true, start_ns_) : filters_->deactivate())) {
                     fail("filter_release_failed");
                     return report();
                 }
@@ -367,7 +398,7 @@ execution::EngineReport Engine::poll(std::uint64_t) {
                 phase_ = execution::ChainPhase::Selecting;
             }
             if (release_ns_ && !selection_ns_ && now >= add(*release_ns_, filters_->release_ns())) {
-                if (!filters_->activate()) {
+                if (!(expander_boot() ? select_expander(false, start_ns_) : filters_->activate())) {
                     fail("filter_activation_failed");
                     return report();
                 }
@@ -375,6 +406,10 @@ execution::EngineReport Engine::poll(std::uint64_t) {
             }
             if (!selection_ns_ || now < add(*selection_ns_, filters_->settle_ns()))
                 return report();
+        }
+        if (expander_boot() && !filters_->verify()) {
+            fail("filter_receipt_invalid");
+            return report();
         }
         if (amplifier_ && amplifier_->enabled()) {
             const auto due =
@@ -396,8 +431,21 @@ execution::EngineReport Engine::poll(std::uint64_t) {
         }
         if (now >= start_ns_)
             (void)launch();
+    } else if (state_ == execution::EngineState::Running && phase_ == execution::ChainPhase::Cleanup) {
+        auto* chip = filters_->expander();
+        if (chip && chip->cleanup(device_.transmit_state() == ClockOutputState::RegisterDisabled &&
+                !platform_.gate_active_or_unknown(), !amplifier_ || !amplifier_->output_active_or_unknown(),
+                now, *cleanup_deadline_) && !chip->faulted()) {
+            state_ = execution::EngineState::Complete;
+            phase_ = execution::ChainPhase::Inactive;
+            cleanup_deadline_.reset();
+        } else fail("si5351_selector_cleanup_failed");
     } else if (state_ == execution::EngineState::Running && phase_ == execution::ChainPhase::Tail) {
         if (tail_ns_ && now >= *tail_ns_) {
+            if (expander_boot()) {
+                begin_cleanup();
+                return report();
+            }
             if ((amplifier_ && !amplifier_->deactivate()) || (filters_ && !filters_->deactivate()))
                 fail("si5351_tail_cleanup_failed");
             else {
@@ -421,7 +469,14 @@ execution::EngineReport Engine::poll(std::uint64_t) {
 }
 bool Engine::disable(std::uint64_t deadline) {
     const bool normal_completion = state_ == execution::EngineState::Complete;
-    const bool opened = initialize();
+    auto* chip = expander_boot() ? filters_->expander() : nullptr;
+    if (expander_boot()) {
+        if (chip) chip->cancel();
+        deadline = std::min(deadline, add(platform_.now_ns(), 100'000'000));
+        if (cleanup_deadline_) deadline = std::min(deadline, *cleanup_deadline_);
+        cleanup_deadline_ = deadline;
+    }
+    bool opened = initialize();
     platform_.cancel_cutoff();
     const bool gate = platform_.set_gate(false);
     const bool amplifier = !amplifier_ || amplifier_->deactivate();
@@ -437,7 +492,21 @@ bool Engine::disable(std::uint64_t deadline) {
         } else
             clocks = device_.quiesce(deadline);
     }
-    const bool filters = !filters_ || (clocks && filters_->deactivate());
+    bool filters = false;
+    if (expander_boot()) {
+        // Reset can invalidate both devices. Always establish a new clock-off
+        // observation after reopening before the idle byte goes out.
+        filters = chip && chip->cleanup(clocks && gate, amplifier, platform_.now_ns(), deadline);
+        if (!filters && chip && (chip->reopen_for_cleanup(platform_.now_ns()) ||
+                                (!clocks && device_.reopen_for_cleanup(deadline)))) {
+            opened = initialize();
+            clocks = opened && device_.quiesce(deadline);
+            filters = chip->cleanup(clocks && gate, amplifier, platform_.now_ns(), deadline);
+        }
+        if ((chip && chip->faulted()) || device_.bus_faulted()) inhibited_ = true;
+    } else {
+        filters = !filters_ || (clocks && filters_->deactivate());
+    }
     if (!opened || !gate || !amplifier || !reference || !clocks || !filters || output_active()) {
         state_ = execution::EngineState::Failed;
         phase_ = execution::ChainPhase::Fault;
@@ -459,6 +528,7 @@ bool Engine::disable(std::uint64_t deadline) {
     primed_ = false;
     launch_ns_.reset();
     tail_ns_.reset();
+    if (!expander_boot() || (chip && !chip->faulted() && !device_.bus_faulted())) cleanup_deadline_.reset();
     conditions_ = {};
     failure_ = {};
     return true;
@@ -477,10 +547,12 @@ bool Engine::output_active() const {
            (filters_ && filters_->output_active_or_unknown());
 }
 execution::EngineReport Engine::report() const {
-    return {state_, output_active(), launch_ns_,
-            phase_, tail_ns_, filters_ ? filters_->observation() : -1,
+    execution::EngineReport result{state_, output_active(), launch_ns_,
+            phase_, phase_ == execution::ChainPhase::Cleanup ? cleanup_deadline_ : tail_ns_, filters_ ? filters_->observation() : -1,
             state_ == execution::EngineState::Complete
                 ? (filters_ ? filters_->frame_selector() : execution::selector_unused) : execution::selector_unknown};
+    if (expander_boot() && filters_->expander()) result.expander = filters_->expander()->observation();
+    return result;
 }
 void Engine::inhibit_output() {
     inhibited_ = true;

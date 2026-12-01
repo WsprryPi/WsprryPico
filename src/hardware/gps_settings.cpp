@@ -92,8 +92,7 @@ std::string validate_gps(const PinPlan& pins, const std::optional<Si5351Settings
     } else {
         if (auto error = validate_filters(filters, pins); !error.empty())
             return error;
-        for (unsigned i = 0; i < filters.output_count; ++i)
-            allocation.owners[filters.outputs[i].gp] = "filter_selector";
+        allocation = validate(with_filter_pins(pins, filters));
     }
     if (!allocation.valid())
         return allocation.error;

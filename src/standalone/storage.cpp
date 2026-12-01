@@ -1,6 +1,7 @@
 #include "standalone/storage.hpp"
 
 #include "standalone/progress.hpp"
+#include "runtime/input_buffer.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -72,13 +73,18 @@ bool Journal::load(bool reset_recovery) {
     healthy_ = true;
     return true;
 }
-bool Journal::append(std::string_view data) {
+bool Journal::append(std::string data) {
+    workspace_refused_ = false;
     if (!healthy_ || data.size() > size_ - 64 ||
         sequence_ == std::numeric_limits<std::uint64_t>::max())
         return false;
-    std::vector<std::uint8_t> record(size_, 255);
-    std::vector<std::uint8_t> verified(size_);
-    std::string selected(data);
+    execution::InputBuffer workspace;
+    if (!workspace.reserve(2 * size_)) {
+        workspace_refused_ = true;
+        return false;
+    }
+    std::span<std::uint8_t> record(workspace.data(), size_);
+    std::span<std::uint8_t> verified(workspace.data() + size_, size_);
     std::size_t offset = sequence_ ? latest_ + size_ : 0;
     const auto bank = sequence_ ? latest_ / 4096 : 0;
     // Use only erased slots in the current bank. Any damaged record latches
@@ -111,13 +117,13 @@ bool Journal::append(std::string_view data) {
             healthy_ = false;
             return false;
         }
-    if (!flash_.read(base_ + offset, verified) || record != verified) {
+    if (!flash_.read(base_ + offset, verified) || !std::equal(record.begin(), record.end(), verified.begin())) {
         healthy_ = false;
         return false;
     }
     latest_ = offset;
     ++sequence_;
-    data_ = std::move(selected);
+    data_ = std::move(data);
     return true;
 }
 namespace {
@@ -222,17 +228,119 @@ std::optional<Config> parse_stored_config(std::string text) {
     return parse_config(text);
 }
 
+// Private /5 encoding. The enclosing journal supplies length, CRC, and revision.
+// Mode assignments occupy separate tuple fields, so zero survives every round trip.
+std::string stored_expander(const hardware::FilterSettings& settings) {
+    using execution::json::quote;
+    const auto& chip = *settings.i2c;
+    auto byte = [](std::optional<std::uint8_t> v) {
+        return v ? std::to_string(*v) : std::string("null");
+    };
+    std::string text = "[" + std::to_string(settings.required) + "," +
+        std::to_string(settings.release_ms) + "," + std::to_string(settings.settle_ms) + "," +
+        std::to_string(chip.pair) + "," + std::to_string(chip.variant == hardware::ExpanderVariant::Pcf8574A) +
+        "," + std::to_string(chip.address) + "," + std::to_string(chip.inversion_mask) + "," +
+        byte(chip.idle) + "," + byte(chip.intermediate) + "," +
+        std::to_string(chip.mode == hardware::FilterMode::Binary) + ",[";
+    for (unsigned i = 0; i < chip.labels.size(); ++i) {
+        if (i) text += ',';
+        text += quote(chip.labels[i]);
+    }
+    text += "],[";
+    for (unsigned i = 0; i < chip.ranges.size(); ++i) {
+        const auto& range = chip.ranges[i];
+        if (i) text += ',';
+        text += "[" + quote(range.name) + "," + std::to_string(range.low_hz) + "," +
+            std::to_string(range.high_hz) + "," + byte(range.channel) + "," + byte(range.binary) + "]";
+    }
+    return text + "]]";
+}
+
+bool load_expander(execution::json::Value value, hardware::FilterSettings& result) {
+    using execution::json::Value;
+    auto integer = [](Value v, unsigned maximum, auto& out) {
+        if (v.type() < '0' || v.type() > '9' || v.raw.size() > 10)
+            return false;
+        const std::string token(v.raw);
+        unsigned n = 0;
+        const auto conversion = std::from_chars(token.data(), token.data() + token.size(), n);
+        if (conversion.ec != std::errc{} || conversion.ptr != token.data() + token.size() ||
+            n > maximum)
+            return false;
+        out = n;
+        return true;
+    };
+    auto nullable = [&](Value v, unsigned limit, std::optional<std::uint8_t>& out) {
+        if (v.raw == "null") {
+            out.reset();
+            return true;
+        }
+        std::uint8_t n = 0;
+        if (!integer(v, limit, n))
+            return false;
+        out = n;
+        return true;
+    };
+    if (value.type() != '[')
+        return false;
+    const auto fields = value.elements(13);
+    if (fields.size() != 12 || fields[10].type() != '[' || fields[11].type() != '[')
+        return false;
+    auto& chip = result.i2c.emplace();
+    unsigned required, variant, mode;
+    if (!integer(fields[0], 1, required) ||
+        !integer(fields[1], result.maximum_delay_ms, result.release_ms) ||
+        !integer(fields[2], result.maximum_delay_ms, result.settle_ms) ||
+        !integer(fields[3], hardware::i2c_pairs.size() - 1, chip.pair) ||
+        !integer(fields[4], 1, variant) || !integer(fields[5], 127, chip.address) ||
+        !integer(fields[6], 255, chip.inversion_mask) || !nullable(fields[7], 255, chip.idle) ||
+        !chip.idle || !nullable(fields[8], 255, chip.intermediate) || !integer(fields[9], 1, mode))
+        return false;
+    result.required = required != 0;
+    chip.variant = variant ? hardware::ExpanderVariant::Pcf8574A : hardware::ExpanderVariant::Pcf8574;
+    chip.mode = mode ? hardware::FilterMode::Binary : hardware::FilterMode::Simple;
+    const auto labels = fields[10].elements(9);
+    if (labels.size() != 8)
+        return false;
+    chip.labels.reserve(8);
+    for (const auto& label : labels) {
+        if (label.type() != '"') return false;
+        chip.labels.push_back(label.string());
+    }
+    const auto ranges = fields[11].elements(chip.maximum_ranges + 1);
+    if (ranges.size() > chip.maximum_ranges)
+        return false;
+    chip.ranges.reserve(ranges.size());
+    for (const auto& r : ranges) {
+        if (r.type() != '[') return false;
+        const auto row = r.elements(6);
+        if (row.size() != 5 || row[0].type() != '"') return false;
+        auto& range = chip.ranges.emplace_back();
+        range.name = row[0].string();
+        if (!integer(row[1], 1'000'000'000, range.low_hz) ||
+            !integer(row[2], 1'000'000'000, range.high_hz) ||
+            !nullable(row[3], 8, range.channel) || !nullable(row[4], 255, range.binary))
+            return false;
+    }
+    return true;
+}
+
 std::string state_record(const std::optional<Config>& config,
                          const std::optional<MessageSchedule>& schedule,
                          logging::Settings logging = {},
                          const hardware::FilterSettings& filters = {}) {
     const auto c = config ? stored_config(*config) : "null";
-    if (filters != hardware::FilterSettings{})
-        return "{\"schema\":\"standalone-state/4\",\"config\":" + c + ",\"message_schedule\":" +
+    // Only serialized fields determine whether the default GPIO record can be omitted.
+    if (filters.i2c || filters.required || filters.output_count || filters.range_count ||
+        filters.release_ms != hardware::FilterSettings::default_delay_ms ||
+        filters.settle_ms != hardware::FilterSettings::default_delay_ms)
+        return std::string(filters.i2c ? "{\"schema\":\"standalone-state/5\",\"config\":"
+                                       : "{\"schema\":\"standalone-state/4\",\"config\":") +
+               c + ",\"message_schedule\":" +
                (schedule ? serialize_message_schedule(*schedule) : "null") +
                ",\"logging\":{\"enabled\":" + (logging.enabled ? "true" : "false") +
                ",\"maximum_severity\":" + std::to_string(logging.maximum_severity) +
-               "},\"filter_selector\":" + hardware::serialize_filters(filters) + "}";
+               "},\"filter_selector\":" + (filters.i2c ? stored_expander(filters) : hardware::serialize_filters(filters)) + "}";
     if (logging.enabled || logging.maximum_severity != 6)
         return "{\"schema\":\"standalone-state/4\",\"config\":" + c + ",\"message_schedule\":" +
                (schedule ? serialize_message_schedule(*schedule) : "null") +
@@ -261,12 +369,18 @@ bool Store::load(bool reset_recovery) {
             return false;
         if (root->get("schema")) {
             const bool filters = root->get("filter_selector").has_value();
-            const bool logs = root->get("schema")->string() == "standalone-state/4";
+            const bool expander = root->get("schema")->string() == "standalone-state/5";
+            const bool logs = expander || root->get("schema")->string() == "standalone-state/4";
+            if (expander && !filters)
+                return false;
             if (logs) {
                 if (!execution::json::fields(*root, {"schema", "config", "message_schedule", "logging"},
                                        {"filter_selector"}))
                     return false;
-                if (filters) {
+                if (expander) {
+                    if (!load_expander(*root->get("filter_selector"), filters_))
+                        return false;
+                } else if (filters) {
                     const auto selected =
                         hardware::parse_filters(std::string(root->get("filter_selector")->raw));
                     if (!selected)
@@ -339,14 +453,14 @@ bool Store::load(bool reset_recovery) {
 }
 bool Store::save(const Config& config) {
     const auto legacy = serialize_config(config);
-    const auto text = state_record(config, message_, logging_, filters_);
-    if (!healthy() || !parse_config(legacy) || text.size() > max_state_bytes ||
+    auto text = state_record(config, message_, logging_, filters_);
+    if (!healthy() || !parse_config(legacy) || !fits(text.size()) ||
         !validate_rf_configuration(config, filters_).empty() ||
         (config.enabled && message_ && message_->enabled))
         return false;
     auto selected = config; // Allocate the runtime copy before the durable append.
-    if (!config_.append(text)) {
-        healthy_ = false;
+    if (!config_.append(std::move(text))) {
+        healthy_ = config_.workspace_refused();
         return false;
     }
     current_ = std::move(selected);
@@ -363,9 +477,11 @@ bool Store::disable_schedules() {
         config->enabled = false;
     if (message)
         message->enabled = false;
-    const auto text = state_record(config, message, logging_, filters_);
-    if (text.size() > max_state_bytes || !config_.append(text)) {
-        healthy_ = false;
+    auto text = state_record(config, message, logging_, filters_);
+    if (!fits(text.size()))
+        return false;
+    if (!config_.append(std::move(text))) {
+        healthy_ = config_.workspace_refused();
         return false;
     }
     current_ = std::move(config);
@@ -375,21 +491,21 @@ bool Store::disable_schedules() {
 bool Store::save_logging(logging::Settings settings) {
     if (!healthy() || settings.maximum_severity > 7)
         return false;
-    const auto text = state_record(current_, message_, settings, filters_);
-    if (text.size() > max_state_bytes)
+    auto text = state_record(current_, message_, settings, filters_);
+    if (!fits(text.size()))
         return false;
-    if (!config_.append(text)) {
-        healthy_ = false;
+    if (!config_.append(std::move(text))) {
+        healthy_ = config_.workspace_refused();
         return false;
     }
     logging_ = settings;
     return true;
 }
 bool Store::config_fits(const Config& config) const {
-    return state_record(config, message_, logging_, filters_).size() <= max_state_bytes;
+    return fits(state_record(config, message_, logging_, filters_).size());
 }
 bool Store::message_schedule_fits(const std::optional<MessageSchedule>& schedule) const {
-    return state_record(current_, schedule, logging_, filters_).size() <= max_state_bytes;
+    return fits(state_record(current_, schedule, logging_, filters_).size());
 }
 bool Store::save_message_schedule(const std::optional<MessageSchedule>& schedule) {
     if (!healthy() || !message_schedule_fits(schedule) ||
@@ -401,11 +517,12 @@ bool Store::save_message_schedule(const std::optional<MessageSchedule>& schedule
         if (!parsed || !parse_message_schedule(*parsed))
             return false;
     }
+    auto selected = schedule;
     if (!config_.append(state_record(current_, schedule, logging_, filters_))) {
-        healthy_ = false;
+        healthy_ = config_.workspace_refused();
         return false;
     }
-    message_ = schedule;
+    message_ = std::move(selected);
     return true;
 }
 bool Store::save_filters(const hardware::FilterSettings& settings) {
@@ -413,16 +530,17 @@ bool Store::save_filters(const hardware::FilterSettings& settings) {
         !(current_ ? validate_rf_configuration(*current_, settings)
                    : hardware::validate_filters(settings, hardware::PinPlan{}))
              .empty() ||
-        hardware::serialize_filters(settings).size() > hardware::FilterSettings::maximum_bytes)
+        hardware::selector_document(settings).size() > hardware::FilterSettings::maximum_document_bytes)
         return false;
-    const auto text = state_record(current_, message_, logging_, settings);
-    if (text.size() > max_state_bytes)
+    auto selected = settings;
+    auto text = state_record(current_, message_, logging_, selected);
+    if (!fits(text.size()))
         return false;
-    if (!config_.append(text)) {
-        healthy_ = false;
+    if (!config_.append(std::move(text))) {
+        healthy_ = config_.workspace_refused();
         return false;
     }
-    filters_ = settings;
+    filters_ = std::move(selected);
     return true;
 }
 bool Store::reserve_cursor(std::uint64_t utc_ns, bool flight) {

@@ -6,6 +6,10 @@ namespace wsprrypico::rf::si5351 {
 class Bus {
   public:
     virtual ~Bus() = default;
+    virtual void set_quiescing(bool) {}
+    virtual std::uint64_t generation() const { return 0; }
+    virtual bool faulted() const { return false; }
+    virtual bool reopen_for_cleanup(std::uint64_t) { return false; }
     // Absolute raw-monotonic deadline applies to the complete transaction,
     // including repeated start/readback, not separately to every byte.
     virtual bool read(std::uint8_t reg, std::span<std::uint8_t>, std::uint64_t deadline_ns) = 0;
@@ -21,13 +25,15 @@ class Device {
     Device(const Device&) = delete;
     Device& operator=(const Device&) = delete;
     bool quiesce(std::uint64_t deadline_ns);
+    bool bus_faulted() const { return bus_.faulted(); }
+    bool reopen_for_cleanup(std::uint64_t until) { return bus_.reopen_for_cleanup(until); }
     bool configure(const Configuration&, const Plan&, std::uint64_t deadline_ns);
     // Idle reference startup programs only PLLB and its assigned output; it
     // does not prepare a dummy transmit frequency or enable the TX clock.
     bool configure_reference(const Configuration&, const ReferencePlan&, std::uint64_t deadline_ns);
     bool locked(std::uint64_t deadline_ns);
     bool reference_locked() const {
-        return reference_locked_;
+        return generation_ == bus_.generation() && reference_locked_;
     }
     bool transmit_tone(const Tone&, std::uint64_t deadline_ns);
     bool prime_transmit(std::uint64_t deadline_ns);
@@ -36,7 +42,7 @@ class Device {
     bool request_transmit_enabled(bool, std::uint64_t deadline_ns);
     bool verify_transmit(std::uint64_t deadline_ns);
     bool transmit_configured() const {
-        return transmit_configured_;
+        return generation_ == bus_.generation() && transmit_configured_;
     }
     // Fresh complete control/mask readback while RF is disabled. The nominal
     // drive is evidence of register programming, never measured current/RF.
@@ -44,15 +50,16 @@ class Device {
     bool transmit_enabled(bool, std::uint64_t deadline_ns);
     bool reference_enabled(bool, std::uint64_t deadline_ns);
     ClockOutputState transmit_state() const {
-        return states_[static_cast<unsigned>(transmit_)];
+        return generation_ == bus_.generation() ? states_[static_cast<unsigned>(transmit_)] : ClockOutputState::Unknown;
     }
     ClockOutputState reference_state() const {
+        if (generation_ != bus_.generation()) return ClockOutputState::Unknown;
         return loopback_                      ? states_[static_cast<unsigned>(*loopback_)]
                : unassigned_outputs_disabled_ ? ClockOutputState::RegisterDisabled
                                               : ClockOutputState::Unknown;
     }
     bool configured() const {
-        return configured_;
+        return generation_ == bus_.generation() && configured_;
     }
 
   private:
@@ -61,6 +68,7 @@ class Device {
     bool enabled(Output, bool, std::uint64_t);
     void fault();
     Bus& bus_;
+    std::uint64_t generation_ = 0;
     std::array<ClockOutputState, 3> states_{ClockOutputState::Unknown, ClockOutputState::Unknown,
                                             ClockOutputState::Unknown};
     Output transmit_ = Output::Clk0;

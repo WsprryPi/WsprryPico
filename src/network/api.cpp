@@ -60,7 +60,8 @@ HttpResponse ok_parts(std::initializer_list<std::string_view> parts) {
 HttpResponse BrowserApi::public_status() {
     if (!memory_admitted(4096))
         return http_error(503, "resource_exhausted");
-    service_.poll();
+    if (!scheduler_.active_filters().i2c)
+        service_.poll();
     const auto activity = service_.activity();
     const auto clock = service_.clock_snapshot();
     const char* clocks[] = {"unsynchronized", "synchronized", "holdover"};
@@ -621,6 +622,27 @@ HttpResponse BrowserApi::filter_selector() const {
         owners[gps.pps_gp] = "gps_pps";
         if (gps.tx_gp) owners[*gps.tx_gp] = "gps_tx";
     }
+    std::string runtime = "null";
+    if (store_.healthy()) {
+        if (scheduler_.active_filters().i2c) {
+            const auto state = observation.expander.value_or(execution::ExpanderObservation{});
+            const auto byte = [](auto n) { return n ? std::to_string(*n) : "null"; };
+            const char* stage = "unknown";
+            switch (state.stage) {
+            case execution::SelectorStage::Idle: stage = "idle"; break;
+            case execution::SelectorStage::Intermediate: stage = "intermediate"; break;
+            case execution::SelectorStage::Selected: stage = "selected"; break;
+            default: break;
+            }
+            runtime = "{\"backend\":\"i2c\",\"stage\":" + json::quote(stage) +
+                ",\"logical\":" + byte(state.logical) + ",\"last_ack\":" + byte(state.last_ack) +
+                ",\"fault\":" + (!observation.expander || state.fault ? "true}" : "false}");
+        } else {
+            runtime = "{\"backend\":\"gpio\",\"stage\":" +
+                json::quote(selected > 0 ? "selected" : selected == -1 ? "idle" : "unknown") +
+                ",\"id\":" + (selected > 0 ? std::to_string(selected) : "null") + "}";
+        }
+    }
     std::string reserved = "[";
     for (unsigned gp = 0; gp < owners.size(); ++gp) {
         if (owners[gp].empty())
@@ -630,22 +652,32 @@ HttpResponse BrowserApi::filter_selector() const {
         reserved += "{\"gp\":" + std::to_string(gp) + ",\"role\":" + json::quote(owners[gp]) + "}";
     }
     reserved += ']';
-    auto result = ok(
-        "{\"schema\":\"filter-selector\",\"target\":" +
-        application::target(device_, service_.status().boot_id) + ",\"saved\":" +
-        (store_.healthy() ? hardware::serialize_filters(store_.filters()) : "null") +
-        ",\"boot_active\":" +
-        (store_.healthy() ? hardware::serialize_filters(scheduler_.active_filters()) : "null") +
-        ",\"pending_restart\":" + (scheduler_.hardware_restart_required() ? "true" : "false") +
-        ",\"selected_id\":" + (selected > 0 ? std::to_string(selected) : "null") +
-        ",\"selection_known\":" + (store_.healthy() && selected != -2 ? "true" : "false") +
-        ",\"admission_error\":" +
+    // Size the contiguous reply once, including the current control wrapper.
+    // Observers can retain both boot and saved settings during another commit.
+    const auto exact_reply = [](std::initializer_list<std::string_view> parts) {
+        std::size_t bytes = std::string_view("\"contract\":\"Wsprry-Control/1\",").size();
+        for (const auto part : parts) bytes += part.size();
+        std::string body;
+        body.reserve(bytes);
+        for (const auto part : parts) body.append(part);
+        return ok(std::move(body));
+    };
+    auto result = exact_reply({
+        "{\"schema\":\"filter-selector\",\"target\":",
+        application::target(device_, service_.boot_id()), ",\"saved\":",
+        (store_.healthy() ? hardware::selector_document(store_.filters()) : "null"),
+        ",\"boot_active\":",
+        (store_.healthy() ? hardware::selector_document(scheduler_.active_filters()) : "null"),
+        ",\"pending_restart\":", (scheduler_.hardware_restart_required() ? "true" : "false"),
+        ",\"runtime\":", runtime,
+        ",\"cleanup_pending\":", (observation.chain_phase == execution::ChainPhase::Cleanup ? "true" : "false"),
+        ",\"admission_error\":",
         (service_.engine_diagnostic() == "filter_coverage_required" ? "\"filter_coverage_required\""
-                                                                    : "null") +
-        ",\"output_active\":" + (observation.output_active ? "true" : "false") +
-        ",\"rf_active\":" + (observation.chain_phase == execution::ChainPhase::Rf ? "true" : "false") +
-        ",\"storage_healthy\":" + (store_.healthy() ? "true" : "false") +
-        ",\"reserved\":" + reserved + "}");
+                                                                    : "null"),
+        ",\"output_active\":", (observation.output_active ? "true" : "false"),
+        ",\"rf_active\":", (observation.chain_phase == execution::ChainPhase::Rf ? "true" : "false"),
+        ",\"storage_healthy\":", (store_.healthy() ? "true" : "false"),
+        ",\"reserved\":", reserved, "}"});
     result.etag = revision();
     return result;
 }
@@ -879,8 +911,16 @@ HttpResponse BrowserApi::handle(const HttpRequest& request, std::string_view pri
         current.buffered_body.reset();
         current.selected_body.reset();
     }
+    store_.clear_capacity_refusal();
     auto response =
         handle_current(current, principal, authority, transaction, carrier, tone_authority);
+    if (response.status >= 400 && store_.commit_workspace_refused())
+        return control_response(http_error(503, "saved_settings_workspace_unavailable"));
+    if (response.status >= 400 && store_.capacity_refusal()) {
+        response = {413, "{\"error\":{\"code\":\"saved_settings_too_large\",\"required_bytes\":" +
+                    std::to_string(*store_.capacity_refusal()) + ",\"available_bytes\":" +
+                    std::to_string(store_.max_state_bytes) + "}}", "application/json", {}};
+    }
     return control_response(std::move(response));
 }
 HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view principal,
@@ -940,9 +980,13 @@ HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view p
             r.header("sec-fetch-site") != "none")
             return http_error(403, "cross_site_request");
     }
-    service_.poll();
-    if (r.path != "/api/control/v1/test-tone/review")
-        test_tone_.poll();
+    // The standalone loop owns lifecycle progress. An I2C boot must never
+    // dispatch a selector transfer as a side effect of a read or save.
+    if (!scheduler_.active_filters().i2c) {
+        service_.poll();
+        if (r.path != "/api/control/v1/test-tone/review")
+            test_tone_.poll();
+    }
     if (r.path.starts_with("/api/control/v1/test-tone/")) {
         application::TestToneAuthority authenticated;
         if (carrier == ManagementCarrier::UsbPhysical)
@@ -1364,14 +1408,14 @@ HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view p
     if (pending_transaction_)
         return http_error(409, "network_change_pending");
     if (filter_resource) {
-        if (r.body_view().size() > hardware::FilterSettings::maximum_bytes + 256)
+        if (r.body_view().size() > hardware::FilterSettings::maximum_document_bytes + 256)
             return http_error(413, "resource_body_too_large");
         const auto envelope = application::validate_envelope(*root, "filter-selector", "settings",
                                                              device_, service_.status().boot_id);
         if (envelope != application::Envelope::Valid)
             return http_error(envelope == application::Envelope::TargetMismatch ? 409 : 400,
                               "invalid_filter_resource");
-        const auto settings = hardware::parse_filters(std::string(root->get("settings")->raw));
+        const auto settings = hardware::parse_selector_document(std::string(root->get("settings")->raw));
         if (!settings)
             return http_error(400, "invalid_filter_settings");
         if (const auto error = scheduler_.save_filters(*settings); !error.empty())

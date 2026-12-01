@@ -94,8 +94,20 @@ WorkerEngine& start_worker(time::UtcDiscipline& clock, const hardware::PinPlan& 
     if (!hardware::operational(pins))
         failure();
     execution::RfEngine* selected = nullptr;
+    const bool selector_boot = storage_healthy && filters && filters->uses_expander();
+    const bool ptt_safe = !amplifier || !amplifier->output_active_or_unknown();
+    auto initialize_selector = [&](bool rf_off) {
+        const auto pair = filters->settings().i2c->pair;
+        if (pair < hardware::i2c_pairs.size())
+            filters->initialize_expander(pico_i2c_controller(hardware::i2c_pairs[pair]), rf_off,
+                                         ptt_safe, I2cController::deadline(now(), 5'000'000));
+    };
     if (pins.engine == hardware::PinPlan::Engine::Direct) {
         static PicoPioDma direct_hardware(*pins.rf, drive_ma);
+        if (selector_boot) {
+            direct_hardware.force_inactive();
+            initialize_selector(direct_hardware.rf_inactive_verified());
+        }
         static PioDmaSink sink(direct_hardware, &indicator, amplifier, filters);
         // The complete direct waveform buffers are large. Allocate them only
         // for the immutable direct boot plan; reserving their BSS for a Si5351
@@ -112,6 +124,14 @@ WorkerEngine& start_worker(time::UtcDiscipline& clock, const hardware::PinPlan& 
             failure();
         static si5351::PicoBus bus;
         static si5351::Device device(bus);
+        if (selector_boot) {
+            // Quiesce and read back the RF device even on a split selector bus.
+            // The worker later claims the alarm, capture, and execution platform.
+            const bool rf_off = bus.open(pins, *settings, filters->settings()) &&
+                                device.quiesce(I2cController::deadline(now(), 10'000'000)) &&
+                                device.transmit_state() == si5351::ClockOutputState::RegisterDisabled;
+            initialize_selector(rf_off);
+        }
         static si5351::PicoExecutionPlatform platform(
             pins, *settings, filters ? filters->settings() : hardware::FilterSettings{}, bus,
             device, gps_pps_calibration);
@@ -131,6 +151,7 @@ WorkerEngine& start_worker(time::UtcDiscipline& clock, const hardware::PinPlan& 
     }
     static WorkerEngine proxy(*selected, clock, now, wait, failure, save_and_disable_interrupts,
                               restore_interrupts);
+    proxy.bind_selector(filters ? filters->expander() : nullptr);
     if (si_engine)
         proxy.set_background_control(
             [](std::uint64_t deadline, void* context) {

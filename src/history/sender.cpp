@@ -154,7 +154,7 @@ std::uint64_t Sender::next_completion() {
 }
 
 void Sender::capture(const execution::Job& job, std::uint64_t occurrence, std::uint64_t planned,
-                     std::optional<std::uint64_t> started, std::uint64_t terminal, std::uint8_t selector) {
+                     std::optional<std::uint64_t> started, std::uint64_t terminal, std::uint16_t selector) {
     Completion completion{};
     completion.occurrence = occurrence;
     completion.planned = planned;
@@ -207,7 +207,7 @@ void Sender::complete(const Completion& input) {
         std::fill_n(job.begin(), 8, 0xee);
         for (unsigned i = 0; i < 8; ++i)
             job[15 - i] = static_cast<std::uint8_t>(input.planned >> (8 * i));
-        if (input.selector > execution::selector_unused || job != input.job || input.payload >> 50 || !input.frame_index ||
+        if (!execution::valid_frame_selector(input.selector) || job != input.job || input.payload >> 50 || !input.frame_index ||
             input.frame_index > input.frame_count || input.frame_count > 2 ||
             input.type < 1 || input.type > 3 || !input.call[0] || !input.grid[0] || !input.dial) {
             note_loss(Loss::Evidence, sequence);

@@ -58,8 +58,11 @@ void WorkerEngine::step() {
             std::max(worker_metrics_.max_service_gap_ns, now - last_step_);
     last_step_ = now;
     // Local state stays local even while the producer is serializing a response.
-    const auto observed = engine_.poll(now);
-    worker_state_ = observed.state;
+    // Prioritize a published stop before another preparation or launch poll.
+    if (!(phase_.load(std::memory_order_acquire) == 1 && (op_ == Op::Disable || op_ == Op::Observe))) {
+        const auto observed = engine_.poll(now);
+        worker_state_ = observed.state;
+    }
     if (executing)
         worker_metrics_.max_poll_ns = std::max(worker_metrics_.max_poll_ns, now_() - now);
     if (phase_.load(std::memory_order_acquire) != 1)
@@ -69,6 +72,7 @@ void WorkerEngine::step() {
     worker_clock_ = staged_clock_;
     restore_(saved);
     switch (op_) {
+    case Op::Observe:
     case Op::Inspect:
     case Op::Metrics:
         break;
@@ -112,7 +116,7 @@ void WorkerEngine::step() {
     // after the rendezvous can report Running after completion and make the
     // caller reject the job at its bounded acknowledgement deadline. Inspect
     // only after accepting the request and its clock, as for mutation replies.
-    report_ = engine_.poll(now_());
+    report_ = op_ == Op::Observe ? engine_.observe(now_()) : engine_.poll(now_());
     worker_state_ = report_.state;
     pad_reply_ = engine_.pad_observation();
     synthesis_reply_ = engine_.synthesis_observation();
@@ -159,17 +163,18 @@ execution::EngineReport WorkerEngine::poll(std::uint64_t) {
     return report_;
 }
 bool WorkerEngine::disable(std::uint64_t deadline) {
+    if (selector_) selector_->cancel();
     instant_ = deadline;
     call(Op::Disable);
     return result_;
 }
 bool WorkerEngine::execution_started() const {
-    call(Op::Inspect);
+    call(selector_ ? Op::Observe : Op::Inspect);
     return report_.launch_monotonic_ns.has_value() ||
            (report_.chain_phase == execution::ChainPhase::Unspecified && report_.output_active);
 }
 bool WorkerEngine::output_active() const {
-    call(Op::Inspect);
+    call(selector_ ? Op::Observe : Op::Inspect);
     return report_.output_active;
 }
 WorkerEngine::Metrics WorkerEngine::metrics() {

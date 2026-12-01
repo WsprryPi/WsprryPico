@@ -56,7 +56,20 @@
     },
     "filter_selector": {
       "schema": "filter-selector",
-      "path": "/api/control/v1/filter-selector"
+      "path": "/api/control/v1/filter-selector",
+      "backends": [
+        "gpio",
+        "i2c"
+      ],
+      "variants": [
+        "pcf8574",
+        "pcf8574a"
+      ],
+      "maximum_gpio_ranges": 10,
+      "maximum_i2c_ranges": 16,
+      "maximum_settings_bytes": 2816,
+      "maximum_put_bytes": 3072,
+      "maximum_get_bytes": 8192
     },
     "amplifier_timing": {
       "schema": "amplifier-timing",

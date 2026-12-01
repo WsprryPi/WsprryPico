@@ -221,11 +221,11 @@ if(WSPRRY_PICO_BUILD_FIRMWARE)
 endif()
 
 if(WSPRRY_PICO_BUILD_FIRMWARE)
-    add_library(wsprrypico_pico_rf src/rf/pico/pico_pio_dma.cpp src/rf/pico/si5351_bus.cpp
+    add_library(wsprrypico_pico_rf src/rf/pico/pico_pio_dma.cpp src/rf/pico/i2c_controller.cpp src/rf/pico/si5351_bus.cpp
         src/rf/pico/reference_capture.cpp src/rf/pico/si5351_platform.cpp)
     target_link_libraries(wsprrypico_pico_rf PUBLIC wsprrypico_rf hardware_pio hardware_dma
                           hardware_timer hardware_irq hardware_clocks hardware_i2c hardware_pwm pico_stdlib)
-    set_source_files_properties(src/rf/pico/pico_pio_dma.cpp src/rf/pico/si5351_bus.cpp
+    set_source_files_properties(src/rf/pico/pico_pio_dma.cpp src/rf/pico/i2c_controller.cpp src/rf/pico/si5351_bus.cpp
         src/rf/pico/reference_capture.cpp src/rf/pico/si5351_platform.cpp PROPERTIES
         COMPILE_OPTIONS "-Wall;-Wextra;-Wpedantic;-Werror;-fno-exceptions;-fno-rtti;-fstack-usage")
     pico_generate_pio_header(wsprrypico_pico_rf ${CMAKE_SOURCE_DIR}/src/rf/pico/packed_output.pio)

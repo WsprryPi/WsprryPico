@@ -237,6 +237,7 @@ try {
   assert.equal(await evaluate('document.querySelector(".documentation-note")'),null);
   assert.equal(await evaluate('!window.dispatchEvent(new Event("beforeunload",{cancelable:true}))'),false,'login readback has no unsaved warning');
   await capture('unlocked');
+  await click('station-link');
   await evaluate('document.getElementById("radio-pins").open=true');
   await click('amplifier-timing-read');await idle();
   await until(()=>evaluate('document.getElementById("amplifier-lead-ms").value==="200"'),'amplifier timing default');
@@ -255,6 +256,8 @@ try {
   for(const width of [1280,650,390,360]) {
     await send('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width<600});
     const row=await evaluate('Array.from(document.querySelectorAll(".led-fields select")).map(e=>e.getBoundingClientRect().top)');
+    assert.equal(row.length,3);
+    assert.equal(await evaluate('Array.from(document.querySelectorAll(".led-fields select")).every(e=>e.getBoundingClientRect().height>0)'),true,'LED controls visible at '+width);
     assert.equal(new Set(row).size,1,'LED controls share a row at '+width);
     assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true);
   }
@@ -275,7 +278,7 @@ try {
   assert.match(await evaluate('document.getElementById("amplifier-timing-status").textContent'),/Amplifier config saved/);
   console.log('PASS lock borders, quiet unlock, footer version, LED row and amplifier config save preserving unrelated drafts');
   const selectorButton=text=>evaluate(`Array.from(document.querySelectorAll('#filter-selector-controls button')).find(b=>b.textContent===${JSON.stringify(text)}).click()`);
-  const selectorField=(label,value)=>evaluate(`(()=>{const l=Array.from(document.querySelectorAll('#filter-selector-controls label')).find(l=>l.firstChild?.textContent===${JSON.stringify(label)});const input=l.querySelector('input,select');input.value=${JSON.stringify(String(value))};input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  const selectorField=(label,value)=>evaluate(`(()=>{const l=Array.from(document.querySelectorAll('#filter-selector-controls label')).find(l=>l.firstChild?.textContent===${JSON.stringify(label)} && l.getClientRects().length);const input=l.querySelector('input,select');input.value=${JSON.stringify(String(value))};input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await selectorButton('Read saved selectors');await idle();
   await selectorButton('Add selector');await selectorField('Selector name','HF filters');await selectorField('Pico GPIO',6);await selectorField('Polarity','false');
   await selectorButton('Add frequency range');await selectorField('Range name','40m');await selectorField('Selector',1);await selectorField('From (Hz)',7000000);await selectorField('Through (Hz)',7300000);await selectorField('Selection policy','required');
@@ -293,6 +296,27 @@ try {
   const settingsClient=f.client();await settingsClient.identity();const selectorSaved=await (await settingsClient.publicRead('filter-selector')).json();assert.equal(selectorSaved.saved.selectors[0].gp,6);assert.equal(selectorSaved.saved.selectors[0].active_high,false);assert.equal(selectorSaved.pending_restart,true);
   await selectorButton('Read saved selectors');await idle();await selectorField('Selection policy','fixed_manual');await selectorButton('Remove range');await selectorButton('Remove selector 1');await selectorButton('Save selectors');await idle();
   console.log('PASS selector editor -> production HTTP/crypto, declared coverage validation, GPIO/polarity save, restart and default restoration');
+  await selectorField('Control method','i2c');
+  await selectorField('Idle byte',129);await selectorField('Intermediate byte (optional)',0);
+  await selectorField('Selection mode','binary');await selectorButton('Add expander range');
+  await selectorField('Range name','20 m');await selectorField('From (Hz)',14000000);
+  await selectorField('Through (Hz)',14350000);await selectorField('Binary byte (optional)',4);
+  const replacement=`Array.from(document.querySelectorAll('#filter-selector-controls label')).find(l=>l.textContent.includes('Replace the saved control method')).querySelector('input')`;
+  await evaluate(replacement+'.focus()');await send('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space',windowsVirtualKeyCode:32});await send('Input.dispatchKeyEvent',{type:'keyUp',key:' ',code:'Space',windowsVirtualKeyCode:32});
+  assert.equal(await evaluate(replacement+'.checked'),true);
+  assert.match(await evaluate('document.getElementById("filter-selector-controls").innerText'),/00000100 \(4\)/);
+  if(output)for(const [width,height,name] of [[1280,1000,'desktop'],[390,1000,'mobile']]){
+    await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<600});
+    assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'expander '+name);
+    const clip=await evaluate('(()=>{const r=document.getElementById("filter-selector-controls").getBoundingClientRect();return {x:0,y:r.top+scrollY,width:innerWidth,height:r.height,scale:1};})()');
+    saveScreenshot('filter-i2c-'+name+'.png',await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip}));
+  }
+  await selectorButton('Save selectors');await idle();
+  const chipRead=await (await settingsClient.publicRead('filter-selector')).json();
+  assert.equal(chipRead.saved.backend,'i2c');assert.equal(chipRead.saved.ranges[0].binary,4);
+  assert.equal(chipRead.runtime.backend,'gpio');
+  await selectorField('Control method','gpio');await evaluate(replacement+'.click()');await selectorButton('Save selectors');await idle();
+  assert.equal((await (await settingsClient.publicRead('filter-selector')).json()).saved.backend,'gpio');
   await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
 
   await click('station-link');await evaluate('document.getElementById("radio-settings").open=true;document.getElementById("radio-pins").open=true');

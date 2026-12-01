@@ -257,6 +257,84 @@ void reported_register_frequency() {
         }
     }
 }
+void clock_expander_execution(unsigned stop_stage) {
+    Platform platform;
+    TimedBus bus(platform);
+    Device device(bus);
+    struct Port final : rf::I2cPort {
+        Platform& p;
+        explicit Port(Platform& p) : p(p) {}
+        std::vector<unsigned> writes;
+        std::uint64_t now_ns() const override { return p.now; }
+        bool open(hardware::I2cPair, std::uint64_t) override { return true; }
+        void close() override {}
+        int write(unsigned addr, std::span<const std::uint8_t> b, bool no_stop, std::uint64_t until) override {
+            assert(addr == 0x3f && b.size() == 1 && !no_stop);
+            writes.push_back(b[0]);
+            p.now += 4'990'000;
+            return p.now < until ? 1 : 0;
+        }
+        int read(unsigned, std::span<std::uint8_t>, std::uint64_t) override {
+            assert(false);
+            return 0;
+        }
+    };
+    Port port(platform);
+    rf::I2cController controller(port, 1);
+    hardware::FilterSettings settings;
+    settings.required = true;
+    settings.release_ms = settings.settle_ms = 250;
+    auto& e = settings.i2c.emplace();
+    e.pair = 7;
+    e.address = 0x3f;
+    e.variant = hardware::ExpanderVariant::Pcf8574A;
+    e.mode = hardware::FilterMode::Binary;
+    e.idle = 0x81;
+    e.intermediate = 0;
+    e.inversion_mask = 0xff;
+    e.ranges.push_back({"20 m", 14'000'000, 14'350'000, 3, 4});
+    rf::FilterSelector filters(settings, nullptr);
+    assert(device.quiesce(platform.now + 10'000'000));
+    assert(filters.initialize_expander(controller, true, true, platform.now + 5'000'000));
+    auto config = configuration();
+    Engine engine(config, device, platform, true, nullptr, nullptr, &filters);
+    assert(engine.disable(platform.now + 10'000'000));
+    const auto value = job(true);
+    assert(engine.prepare(value).accepted);
+    const auto start = platform.now + 2'000'000'000;
+    assert(engine.begin(value, start));
+    const auto stop = [&] {
+        assert(engine.disable(platform.now + 100'000'000));
+        const auto count = port.writes.size();
+        platform.now = start + 400'000'000;
+        engine.poll(platform.now);
+        assert(filters.expander()->known_idle() && !engine.output_active() && port.writes.size() == count);
+    };
+    if (stop_stage == 1) { stop(); return; }
+    platform.now = start - engine.filter_preparation_ns();
+    assert(engine.poll(platform.now).state == execution::EngineState::Armed);
+    if (stop_stage == 2) { stop(); return; }
+    platform.now += 250'000'000;
+    assert(engine.poll(platform.now).state == execution::EngineState::Armed);
+    if (stop_stage == 3) { stop(); return; }
+    platform.now = start;
+    auto report = engine.poll(platform.now);
+    assert(report.state == execution::EngineState::Running);
+    if (stop_stage == 4) { stop(); return; }
+    const auto launch = *report.launch_monotonic_ns;
+    for (unsigned i = 1; i <= 2; ++i) {
+        platform.now = launch + i * 100'000'000ULL;
+        assert(engine.poll(platform.now).state == execution::EngineState::Running);
+        assert(port.writes.size() == 3);
+    }
+    platform.now = launch + 300'001'000;
+    report = engine.poll(platform.now);
+    assert(report.chain_phase == execution::ChainPhase::Cleanup);
+    assert(device.transmit_state() == ClockOutputState::RegisterDisabled);
+    report = engine.poll(platform.now);
+    assert(report.state == execution::EngineState::Complete && report.frame_selector == execution::i2c_frame_selector(4));
+    assert(!engine.output_active() && (port.writes == std::vector<unsigned>{126,255,251,126}));
+}
 void finite_execution(bool keyed) {
     Fixture f;
     const auto start = f.start(job(keyed));
@@ -283,6 +361,7 @@ void finite_execution(bool keyed) {
 }
 } // namespace
 int main() {
+    for (unsigned stage = 0; stage <= 4; ++stage) clock_expander_execution(stage);
     // Actual register readback at ARM must reflect the configured output and
     // nominal drive, not the cached preparation write or a previous job.
     for (const unsigned drive : {2u, 4u, 6u, 8u}) {

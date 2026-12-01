@@ -822,6 +822,7 @@ async function api(path, method = 'GET', body, etag, timeout = 30000, frequencyO
       message_has_no_marks:'Include at least one Morse character',
       message_duration_overflow:'The timing or repetition is too large to calculate a finite job',
       invalid_message_timing_or_repetition:'Use positive dot, dash and gap lengths and a finite repeat count',
+      saved_settings_workspace_unavailable:'The Pico could not reserve memory for the save. The previous settings are intact',
       resource_exhausted:'The Pico has insufficient free memory for this request. Check status before retrying',
       consumer_setup_identity_required:'Change the saved station identity or Wi-Fi network through the setup pages',
       invalid_station:'Check the callsign, locator (A–R fields, two digits, optional A–X subsquare) and exact supported reported WSPR power',
@@ -829,6 +830,9 @@ async function api(path, method = 'GET', body, etag, timeout = 30000, frequencyO
     };
     if(localIdentity && !radio && response.status===401) { localAuthenticated=false; localLocked=true; clearPrivateStatus(); clearPasswords(); requireReadback(Boolean(saveAttempt)); controls(false); }
     let message = explanation[code] || code || 'Request rejected';
+    if (code === 'saved_settings_too_large' && Number.isInteger(data.error.required_bytes) &&
+        data.error.required_bytes > 1984 && data.error.required_bytes <= 32768 && data.error.available_bytes === 1984)
+      message = 'These settings need '+data.error.required_bytes+' bytes. The journal holds 1,984 bytes. Shorten labels or remove unused ranges.';
     if (code === 'message_duration_limit_exceeded') message = 'Calculated duration: ' + durationText(BigInt(data.calculated_duration_ns)) + '. Maximum: ' + durationText(BigInt(data.max_job_duration_ns));
     if (code === 'message_event_limit_exceeded') message = data.calculated_events + ' events exceed the device limit of ' + data.max_events + '. Reduce repetition or use a simpler message';
     const error = new Error(message); error.code = code; error.serverResponse=true; throw error;
