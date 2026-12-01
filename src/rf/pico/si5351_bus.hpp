@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "hardware/i2c.h"
+#include "rf/pico/i2c_controller.hpp"
 #include "hardware/si5351_settings.hpp"
 #include "rf/si5351_device.hpp"
 
@@ -15,14 +15,16 @@ class PicoBus final : public Bus {
               const hardware::FilterSettings& filters = {});
     bool read(std::uint8_t, std::span<std::uint8_t>, std::uint64_t) override;
     bool write(std::uint8_t, std::span<const std::uint8_t>, std::uint64_t) override;
+    void set_quiescing(bool value) override { quiescing_ = value; }
+    std::uint64_t generation() const override { return owner_ ? owner_->generation() : 0; }
+    bool faulted() const override { return owner_ && owner_->fault(); }
+    bool reopen_for_cleanup(std::uint64_t until) override { return owner_ && owner_->reopen(until); }
     bool is_open() const {
-        return bus_ != nullptr;
+        return owner_ && owner_->attached(I2cController::Client::Clock);
     }
 
   private:
-    static std::uint32_t remaining_us(std::uint64_t deadline_ns);
-    bool failed();
-    i2c_inst_t* bus_ = nullptr;
-    unsigned address_ = 0;
+    bool quiescing_ = false;
+    I2cController* owner_ = nullptr;
 };
 } // namespace wsprrypico::rf::si5351

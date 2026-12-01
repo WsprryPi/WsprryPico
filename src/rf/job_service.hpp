@@ -339,11 +339,25 @@ struct LocalStartConditions {
     std::uint64_t maximum_uncertainty_ns = 0;
     std::uint64_t maximum_holdover_age_ns = 0;
     std::uint64_t start_adjustment_ns = 0;
+    std::uint64_t cleanup_timeout_ns = 100'000'000;
 };
 
-enum class ChainPhase { Unspecified, Inactive, Waiting, Lead, Rf, Tail, Fault, Selecting };
+enum class ChainPhase { Unspecified, Inactive, Waiting, Lead, Rf, Tail, Fault, Selecting, Cleanup };
 // Per-job selector evidence. IDs 1..5 are the configured, verified outputs.
-inline constexpr std::uint8_t selector_unknown = 0, selector_unused = 6;
+inline constexpr std::uint16_t selector_unknown = 0, selector_unused = 6;
+inline constexpr std::uint16_t i2c_frame_selector(std::uint8_t logical_byte) {
+    return 0x100U + logical_byte;
+}
+inline constexpr bool valid_frame_selector(std::uint16_t selector) {
+    return selector <= selector_unused ||
+           (selector >= i2c_frame_selector(0) && selector <= i2c_frame_selector(255));
+}
+enum class SelectorStage : std::uint8_t { Unknown, Idle, Intermediate, Selected };
+struct ExpanderObservation {
+    SelectorStage stage = SelectorStage::Unknown;
+    std::optional<std::uint8_t> logical, last_ack;
+    bool fault = false;
+};
 struct EngineReport {
     EngineState state = EngineState::Idle;
     bool output_active = false;
@@ -353,7 +367,8 @@ struct EngineReport {
     // may follow nominal waveform completion. This is local execution evidence.
     std::optional<std::uint64_t> tail_deadline_monotonic_ns = {};
     int filter_selector = -1; // -1 inactive, -2 unknown; snapshot with RF state.
-    std::uint8_t frame_selector = selector_unknown;
+    std::uint16_t frame_selector = selector_unknown;
+    std::optional<ExpanderObservation> expander = {};
 };
 
 struct FrequencyAdjustment {
@@ -586,6 +601,9 @@ class RfEngine {
     }
     virtual bool begin(const Job& job, std::uint64_t start_monotonic_ns) = 0;
     [[nodiscard]] virtual EngineReport poll(std::uint64_t monotonic_now_ns) = 0;
+    // Passive engines may reuse poll. Hardware adapters override this accessor
+    // so a status read never dispatches an expander transaction.
+    virtual EngineReport observe(std::uint64_t now) { return poll(now); }
     virtual bool disable(std::uint64_t deadline_monotonic_ns) = 0;
     virtual bool execution_started() const {
         return output_active();
@@ -734,7 +752,7 @@ struct ServiceConfig {
 class JobService {
   public:
     EngineReport rf_chain_observation() const {
-        return engine_.poll(clock_.snapshot().monotonic_now_ns);
+        return engine_.observe(clock_.snapshot().monotonic_now_ns);
     }
     // Pure sizing for trusted local producers that own the decoded input.
     // They may reclaim optional transport buffers before LOAD; dispatch still
@@ -829,7 +847,7 @@ class JobService {
     }
     std::string_view boot_id() const { return boot_id_; }
     using CompletionObserver = void (*)(const Job&, std::uint64_t occurrence,
-        std::uint64_t planned, std::optional<std::uint64_t> started, std::uint64_t terminal, std::uint8_t selector, void*);
+        std::uint64_t planned, std::optional<std::uint64_t> started, std::uint64_t terminal, std::uint16_t selector, void*);
     void completion_observer(CompletionObserver observer, void* context) {
         completion_observer_ = observer;
         completion_context_ = context;
@@ -898,7 +916,7 @@ class JobService {
     ErrorCode validate_arm(const ArmBody& arm, const ClockSnapshot& now,
                            std::uint64_t& start_monotonic_ns) const;
     void expire_resources(std::uint64_t monotonic_now_ns);
-    void record_terminal(State state, ErrorCode error, std::uint64_t now_ns, std::uint8_t selector = selector_unknown);
+    void record_terminal(State state, ErrorCode error, std::uint64_t now_ns, std::uint16_t selector = selector_unknown);
     void clear_job();
     void release_execution_input();
     void touch_terminal(std::string_view job_id);

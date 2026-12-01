@@ -44,6 +44,7 @@ bool Device::masked_write(std::uint8_t reg, std::uint8_t mask, std::uint8_t bits
 }
 bool Device::quiesce(std::uint64_t deadline) {
     fault();
+    bus_.set_quiescing(true);
     const std::uint8_t disabled[]{0xff};
     bool good = checked_write(3, disabled, deadline);
     // Always attempt the independent powerdown mechanism as well, without
@@ -53,9 +54,11 @@ bool Device::quiesce(std::uint64_t deadline) {
     const std::uint8_t power[]{0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80};
     good = checked_write(16, power, deadline) && good;
     if (good) {
+        generation_ = bus_.generation();
         states_.fill(ClockOutputState::RegisterDisabled);
         unassigned_outputs_disabled_ = true;
     }
+    bus_.set_quiescing(false);
     return good;
 }
 bool Device::configure(const Configuration& config, const Plan& plan, std::uint64_t deadline) {

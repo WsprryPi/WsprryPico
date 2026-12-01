@@ -1277,7 +1277,7 @@ void history_run(std::string_view pi, std::string call, std::string grid, char b
     constexpr auto second = 1'000'000'000ULL;
     clock.advance(236 * second);
     struct SelectorFixture : Engine {
-        std::uint8_t first_selector = execution::selector_unknown;
+        std::uint16_t first_selector = execution::selector_unknown;
         execution::EngineReport poll(std::uint64_t now) override {
             auto report = Engine::poll(now);
             if (report.state == execution::EngineState::Complete)
@@ -1287,6 +1287,8 @@ void history_run(std::string_view pi, std::string call, std::string grid, char b
     } engine;
     if (count == 2) engine.first_selector = 2;
     else if (call == "AA0NT") engine.first_selector = execution::selector_unused;
+    else if (call == "AA0NT/Q") engine.first_selector = execution::i2c_frame_selector(0);
+    else if (call == "<AA0NT>") engine.first_selector = execution::i2c_frame_selector(255);
     struct FixtureIdentity : Identity {
         explicit FixtureIdentity(char token) : token(token) {}
         std::string new_boot_id() override { return std::string(32, token); }
@@ -1295,7 +1297,7 @@ void history_run(std::string_view pi, std::string call, std::string grid, char b
     execution::JobService service(clock, engine, identity);
     service.completion_observer(+[](const execution::Job& job, std::uint64_t occurrence,
                                     std::uint64_t slot, std::optional<std::uint64_t> started,
-                                    std::uint64_t end, std::uint8_t selector, void* ctx) {
+                                    std::uint64_t end, std::uint16_t selector, void* ctx) {
         static_cast<history::Sender*>(ctx)->capture(job, occurrence, slot, started, end, selector);
     }, &sender);
     standalone::Scheduler scheduler(store, service);

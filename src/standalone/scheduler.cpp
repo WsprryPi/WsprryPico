@@ -230,6 +230,12 @@ execution::Response Scheduler::request(std::string_view operation, execution::Re
     return response;
 }
 bool Scheduler::idle() const {
+    if (active_filters_.i2c) {
+        const auto observed = service_.rf_chain_observation();
+        if (!observed.expander || observed.expander->fault ||
+            observed.expander->stage != execution::SelectorStage::Idle ||
+            observed.chain_phase == execution::ChainPhase::Cleanup) return false;
+    }
     const auto s = service_.activity();
     return !service_.maintenance() && !hardware_application_failed_ && !s.owned &&
            !s.output_active && s.state != execution::State::Armed && s.state != execution::State::Running &&
@@ -940,8 +946,14 @@ std::string Scheduler::save_filters(const hardware::FilterSettings& settings) {
                                : hardware::validate_filters(settings, hardware::PinPlan{});
         !error.empty())
         return error;
-    if (!store_.save_filters(settings))
-        return store_.healthy() ? "saved_settings_too_large" : "storage_fault";
+    if (!store_.save_filters(settings)) {
+        if (!store_.healthy()) {
+            hardware_application_failed_ = pin_restart_required_ = reboot_required_ = true;
+            (void)service_.local_inhibit_output();
+            return "storage_fault";
+        }
+        return store_.capacity_refusal() ? "saved_settings_too_large" : "invalid_filter_settings";
+    }
     if (active_filters_ != settings) {
         pin_restart_required_ = reboot_required_ = true;
         if (!service_.local_inhibit_output()) {

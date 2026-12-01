@@ -40,7 +40,9 @@ The GP14 default preserves the selected local button wiring. Its application res
 
 Each allocated external GPIO must have exactly one owner. RF, switch, amplifier, LPF, external indicator, and I²C allocations must never overlap. Selecting an I²C pair reserves both GPIOs together. Disabled optional roles reserve no resources.
 
-Each LPF selector owns its GPIO once. Multiple bands may refer to the same named filter/selector resource; they must not create duplicate pin allocations or independent owners. Conflicting polarity or inactive-state definitions are invalid.
+A filter bank uses either direct GPIO selectors or one PCF8574-family expander. With an expander, the RP2350 controller owns both bus pins. The Si5351 may share that exact pair at a different address. Two different pairs on one controller conflict. Separate controllers reserve their pairs independently. The independent amplifier enable pin remains available in either mode.
+
+Each direct LPF selector owns its GPIO once. Multiple bands may refer to the same named filter/selector resource; they must not create duplicate pin allocations or independent owners. Conflicting polarity or inactive-state definitions are invalid.
 
 The interface must make allocated pins unavailable to other roles and identify the current owner. An I²C pair is unavailable if either GPIO is owned elsewhere. Firmware must independently enforce these rules for every configuration entry path, including local, remote, and persisted configuration. UI lockouts alone are insufficient. Invalid saved assignments must inhibit RF admission and report the error rather than silently substitute pins.
 

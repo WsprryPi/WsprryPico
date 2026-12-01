@@ -65,6 +65,7 @@ class WorkerEngine final : public execution::RfEngine {
         return false;
     }
     execution::EngineReport poll(std::uint64_t) override;
+    execution::EngineReport observe(std::uint64_t) override { call(Op::Observe); return report_; }
     bool disable(std::uint64_t) override;
     void inhibit_output() override {
         safety_inhibited_.store(true, std::memory_order_release);
@@ -118,6 +119,7 @@ class WorkerEngine final : public execution::RfEngine {
     }
     // Configure before starting the worker. The probe observes input only;
     // physical disable remains on the engine-owning worker, never in an ISR.
+    void bind_selector(ExpanderSelector* selector) { selector_ = selector; }
     void set_safety(bool (*probe)(void*), void* context) {
         safety_probe_ = probe;
         safety_context_ = context;
@@ -134,10 +136,11 @@ class WorkerEngine final : public execution::RfEngine {
     }
 
   private:
-    enum class Op { Inspect, Metrics, Prepare, Schedule, Disable, Correct, Suspend, Resume };
+    enum class Op { Observe, Inspect, Metrics, Prepare, Schedule, Disable, Correct, Suspend, Resume };
     void call(Op) const;
     void check_safety();
     execution::RfEngine& engine_;
+    ExpanderSelector* selector_ = nullptr;
     time::UtcDiscipline& clock_;
     mutable time::UtcDiscipline staged_clock_;
     time::UtcDiscipline worker_clock_;

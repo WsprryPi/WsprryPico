@@ -4,6 +4,7 @@
 #include "hardware/pico/filter_outputs.hpp"
 #include "network_support.hpp"
 #include "rf/pio_dma_sink.hpp"
+#include "rf/expander_selector.hpp"
 #include "standalone/frequency_policy_engine.hpp"
 
 #include <tuple>
@@ -56,8 +57,8 @@ void management_storage() {
     REQUIRE(initial.status == 200);
     const auto sequence = m.f.store.config_sequence();
     const auto s = selected();
-    const auto json = hardware::serialize_filters(s);
-    REQUIRE(hardware::parse_filters(json) == s);
+    const auto json = hardware::selector_document(s);
+    REQUIRE(hardware::parse_selector_document(json) == s);
     for (const auto bad : {"null", "[]", "{}", "{\"policy\":true}",
                            "{\"policy\":\"required\",\"release_ms\":0,\"release_ms\":0,\"settle_"
                            "ms\":0,\"selectors\":[],\"ranges\":[]}"}) {
@@ -71,18 +72,18 @@ void management_storage() {
     for (unsigned gp : {2U, 14U, 23U, 25U, 29U}) {
         auto bad = s;
         bad.outputs[0].gp = gp;
-        REQUIRE(m.call("PUT", hardware::serialize_filters(bad)).status == 400);
+        REQUIRE(m.call("PUT", hardware::selector_document(bad)).status == 400);
     }
     auto bad = s;
     bad.outputs[1].gp = 3;
-    REQUIRE(m.call("PUT", hardware::serialize_filters(bad)).status == 400);
+    REQUIRE(m.call("PUT", hardware::selector_document(bad)).status == 400);
     bad = s;
     bad.ranges[1].low_hz = 14'000'000;
     bad.ranges[1].high_hz = 15'000'000;
-    REQUIRE(m.call("PUT", hardware::serialize_filters(bad)).status == 400);
+    REQUIRE(m.call("PUT", hardware::selector_document(bad)).status == 400);
     bad = s;
     bad.release_ms = 251;
-    REQUIRE(m.call("PUT", hardware::serialize_filters(bad)).status == 400);
+    REQUIRE(m.call("PUT", hardware::selector_document(bad)).status == 400);
     REQUIRE(m.f.store.config_sequence() == sequence);
     REQUIRE(m.call("PUT", json).status == 200);
     REQUIRE(m.f.store.filters() == s && m.scheduler.hardware_restart_required() &&
@@ -103,7 +104,7 @@ void management_storage() {
     const auto seq = m.f.store.config_sequence();
     REQUIRE(!m.f.store.save(config));
     REQUIRE(m.f.store.config_sequence() == seq);
-    REQUIRE(m.call("PUT", hardware::serialize_filters({})).status == 200);
+    REQUIRE(m.call("PUT", hardware::selector_document({})).status == 200);
     REQUIRE(m.scheduler.hardware_restart_required()); // A/B/A remains inhibited.
     Member damaged;
     REQUIRE(damaged.call("PUT", json).status == 200);
@@ -115,6 +116,301 @@ void management_storage() {
     REQUIRE(failed.call("PUT", json).status == 503);
     REQUIRE(!failed.f.store.healthy());
 }
+struct Port : rf::I2cPort {
+    std::uint64_t time{}, last_deadline{}, delay{};
+    unsigned opens{}, closes{}, reads{}, address{};
+    bool short_write{}, repeated_start{};
+    std::vector<std::uint8_t> data;
+    std::uint64_t now_ns() const override { return time; }
+    bool open(hardware::I2cPair, std::uint64_t) override {
+        ++opens;
+        return true;
+    }
+    void close() override { ++closes; }
+    int write(unsigned addr, std::span<const std::uint8_t> bytes, bool no_stop,
+              std::uint64_t until) override {
+        data.assign(bytes.begin(), bytes.end());
+        address = addr;
+        repeated_start = no_stop;
+        last_deadline = until;
+        time += delay;
+        return short_write ? 0 : static_cast<int>(bytes.size());
+    }
+    int read(unsigned, std::span<std::uint8_t> bytes, std::uint64_t until) override {
+        REQUIRE(until == last_deadline && repeated_start);
+        ++reads;
+        return static_cast<int>(bytes.size());
+    }
+};
+void controller_transactions() {
+    using Owner = rf::I2cController;
+    using Client = Owner::Client;
+    Port shared, separate;
+    Owner bus(shared, 0), other(separate, 1);
+    REQUIRE(other.attach(Client::Selector, 7, 0x3f, 1000));
+    REQUIRE(bus.attach(Client::Clock, 1, 0x60, 1000));
+    REQUIRE(!bus.attach(Client::Selector, 1, 0x60, 1000));
+    REQUIRE(!bus.attach(Client::Selector, 2, 0x20, 1000));
+    REQUIRE(bus.attach(Client::Selector, 1, 0x20, 1000));
+    REQUIRE(shared.opens == 1);
+    std::array<std::uint8_t, 1> reg{3}, result{};
+    REQUIRE(bus.clock_transfer(reg, result, 999));
+    REQUIRE(shared.reads == 1 && shared.address == 0x60);
+    REQUIRE(bus.release(Client::Clock) && shared.closes == 0);
+    const auto generation = bus.generation(), independent = other.generation();
+    REQUIRE(bus.selector_write(0x04, UINT64_MAX));
+    REQUIRE(shared.last_deadline == 5'000'000 && !shared.repeated_start);
+    REQUIRE(shared.data == std::vector<std::uint8_t>{0x04} && shared.address == 0x20);
+    shared.delay = 999;
+    REQUIRE(!bus.selector_write(0x81, 999));
+    REQUIRE(bus.fault() && bus.generation() != generation && shared.closes == 1);
+    REQUIRE(!bus.selector_write(0x81, UINT64_MAX));
+    REQUIRE(bus.reopen(2000) && !bus.reopen(2000) && bus.fault());
+    shared.delay = 0;
+    REQUIRE(!bus.selector_write(0x04, 2000));
+    REQUIRE(bus.selector_write(0x81, 2000, true));
+    shared.short_write = true;
+    REQUIRE(!bus.selector_write(0x81, 2000, true));
+    REQUIRE(!bus.reopen(2000) && shared.opens == 2 && shared.reads == 1);
+    REQUIRE(other.generation() == independent && other.selector_write(255, 1000));
+    REQUIRE(other.release(Client::Selector) && separate.closes == 1);
+}
+void expander_receipts() {
+    using Stage = rf::SelectorStage;
+    hardware::ExpanderSettings setup;
+    setup.pair = 1;
+    setup.address = 0x27;
+    setup.idle = 4;
+    setup.intermediate = 0;
+    setup.inversion_mask = 255;
+    Port port;
+    rf::I2cController owner(port, 0);
+    rf::ExpanderSelector selector(setup, owner);
+    REQUIRE(selector.initialize(true, true, 5'000'000));
+    REQUIRE(selector.known_idle() && port.data.front() == 251);
+    REQUIRE(selector.begin(1));
+    auto intermediate = selector.make_command(Stage::Intermediate, 0);
+    REQUIRE(selector.accept(selector.perform(intermediate, 9'000'000)));
+    REQUIRE(selector.observation().stage == Stage::Intermediate && port.data.front() == 255);
+    auto selected = selector.make_command(Stage::Selected, 4);
+    REQUIRE(selector.accept(selector.perform(selected, 9'000'000)));
+    REQUIRE(selector.verify(4) && !selector.known_idle());
+    REQUIRE(selector.cleanup(true, true, port.time, 12'000'000));
+    REQUIRE(selector.known_idle() && !selector.verify(4));
+    REQUIRE(selector.begin(2));
+    auto late = selector.perform(selector.make_command(Stage::Selected, 0), 9'000'000);
+    selector.cancel();
+    REQUIRE(!selector.accept(late));
+    REQUIRE(selector.observation().stage == Stage::Unknown && selector.observation().last_ack == 255);
+    REQUIRE(selector.cleanup(true, true, port.time, 12'000'000));
+    REQUIRE(selector.begin(3));
+    port.short_write = true;
+    REQUIRE(!selector.accept(selector.perform(selector.make_command(Stage::Selected, 0), 9'000'000)));
+    REQUIRE(selector.faulted() && selector.observation().last_ack == 251);
+    REQUIRE(!selector.cleanup(false, true, port.time, 12'000'000));
+    REQUIRE(selector.reopen_for_cleanup(port.time));
+    REQUIRE(!selector.reopen_for_cleanup(port.time));
+    port.short_write = false;
+    REQUIRE(selector.cleanup(true, true, port.time, 12'000'000));
+    REQUIRE(selector.known_idle() && selector.faulted() && !selector.begin(4));
+}
+void expander_settings() {
+    hardware::FilterSettings settings;
+    settings.required = true;
+    auto& chip = settings.i2c.emplace();
+    chip.pair = 1;
+    chip.address = 0x20;
+    chip.idle = 0x81;
+    chip.intermediate = 0;
+    for (unsigned i = 0; i < 8; ++i)
+        chip.labels.push_back(std::string(15, 'C') + char('A' + i));
+    for (unsigned i = 0; i < 16; ++i) {
+        const auto low = 10'000'000 + i * 1'000'000;
+        chip.ranges.push_back({std::string(15, 'R') + char('A' + i), low, low + 200'000,
+                               static_cast<std::uint8_t>(1 + i % 8),
+                               static_cast<std::uint8_t>(i ? 255 : 0)});
+    }
+    REQUIRE(hardware::validate_filters(settings, {}).empty());
+    REQUIRE(settings.preparation_ns() == 51'000'000);
+    for (unsigned i = 0; i <= 255; ++i) {
+        chip.inversion_mask = i;
+        for (unsigned j = 0; j <= 255; ++j)
+            REQUIRE(chip.physical(j) == (i ^ j));
+    }
+    const auto document = hardware::selector_document(settings);
+    REQUIRE(hardware::parse_selector_document(document) == settings);
+    REQUIRE(!hardware::parse_selector_document(hardware::serialize_filters({})));
+    REQUIRE(hardware::parse_selector_document(hardware::selector_document(selected())) == selected());
+    auto mixed = document;
+    mixed.insert(1, "\"selectors\":[],");
+    REQUIRE(!hardware::parse_selector_document(mixed));
+    std::cout << "16-range public settings bytes " << document.size() << '\n';
+    network_test::Fixture fixture;
+    auto config = standalone::factory_config();
+    config.callsign = "W1AW";
+    config.locator = "FN31";
+    config.power_dbm = 10;
+    config.ssid.assign(16, 'S');
+    config.password.assign(63, 'P');
+    REQUIRE(fixture.store.save(config));
+    REQUIRE(fixture.store.save_filters(settings));
+    std::cout << "16-range aggregate journal bytes " << fixture.store.stored_bytes() << '\n';
+    {
+        standalone::Scheduler active(fixture.store, fixture.service);
+        network::BrowserApi observer(fixture.service,fixture.store,active,fixture.network,std::string(32,'a'),"test");
+        REQUIRE(network_test::internal_command(fixture.service,"HELLO",execution::HelloBody{{"native-execution/1"}}).ok);
+        REQUIRE(network_test::internal_command(fixture.service,"CLAIM",execution::ClaimBody{std::string(32,'2'),60000}).ok);
+        fixture.clock.now += 61'000'000'000ULL;
+        network::HttpRequest read{"GET","/api/control/v1/filter-selector",{},{{"host","127.0.0.1:8443"}}};
+        REQUIRE(observer.handle(read,"test","127.0.0.1:8443").status==200 && observer.public_status().status==200);
+        REQUIRE(fixture.service.activity().owned);
+        fixture.service.poll();
+        REQUIRE(!fixture.service.activity().owned);
+    }
+    standalone::Store reboot(fixture.flash);
+    REQUIRE(reboot.load() && reboot.filters() == settings && reboot.config() == config);
+    const auto profile = [&](const char* label, standalone::Config candidate,
+                             const std::optional<standalone::MessageSchedule>& schedule = {}) {
+        network_test::Fixture member;
+        REQUIRE(member.store.save(config) && member.store.save_filters(settings));
+        const auto revision = member.store.config_sequence();
+        const auto flash = member.flash.bytes;
+        const bool saved = member.store.save(candidate);
+        if (!saved) {
+            REQUIRE(member.store.capacity_refusal() && member.store.config_sequence() == revision &&
+                    member.flash.bytes == flash && member.store.healthy());
+        } else if (schedule) {
+            const auto before = member.flash.bytes;
+            const auto before_seq = member.store.config_sequence();
+            if (!member.store.save_message_schedule(schedule)) {
+                REQUIRE(member.store.capacity_refusal() && member.store.healthy() &&
+                        member.flash.bytes == before && member.store.config_sequence() == before_seq);
+            }
+        }
+        const auto refusal = member.store.capacity_refusal();
+        std::cout << label << (refusal ? " refused at " : " stored at ")
+                  << refusal.value_or(member.store.stored_bytes()) << " bytes\n";
+        return !refusal;
+    };
+    auto gps = config;
+    gps.gps.emplace().enabled = true;
+    REQUIRE(profile("GPS", gps));
+    auto gray = config;
+    gray.gray_line.morning.enabled = true;
+    gray.gray_line.morning.wspr_dial_frequency_hz = 14'095'600;
+    REQUIRE(profile("Gray-line", gray));
+    auto shared = config;
+    shared.pins.engine = hardware::PinPlan::Engine::I2c;
+    shared.pins.rf.reset();
+    shared.pins.i2c_pair = 1;
+    shared.si5351.emplace();
+    shared.si5351->synthesis.reference_hz = 25'000'000;
+    shared.si5351->synthesis.reference = rf::si5351::Reference::ExternalXa;
+    profile("Shared Si5351",shared);
+    standalone::MessageSchedule message;
+    message.period_s = 600;
+    message.first_start_utc_ns = 1'800'000'000'000'000'000;
+    message.message.job_id = std::string(32,'0');
+    message.message.mode = "qrss";
+    message.message.text = "E";
+    message.message.mark_frequency_nhz = 10'140'000'000'000'000;
+    message.message.dot_ns = message.message.intra_gap_ns = 1'000'000'000;
+    message.message.dash_ns = message.message.character_gap_ns = 3'000'000'000;
+    message.message.word_gap_ns = 7'000'000'000;
+    message.message.repeat_count = 1;
+    message.message.allow_frequency_adjustment = true;
+    profile("Keyed message",config,message);
+    shared.gray_line = gray.gray_line;
+    shared.gps = gps.gps;
+    shared.schedules.clear();
+    for(unsigned i = 0; i < 8; ++i) shared.schedules.push_back({86400,(712+i)*120});
+    message.message.text.assign(32,'E');
+    REQUIRE(!profile("Combined",shared,message));
+    Member managed;
+    REQUIRE(managed.f.store.save(config));
+    const auto saved = managed.call("PUT",document);
+    REQUIRE(saved.status == 200 && managed.f.store.filters() == settings);
+    const auto revision_before_refusal = managed.f.store.config_sequence();
+    const auto flash_before_refusal = managed.f.flash.bytes;
+    const auto allocator = execution::allocate_input;
+    execution::allocate_input = [](std::size_t bytes) -> void* {
+        return bytes == 4096 ? nullptr : std::malloc(bytes);
+    };
+    const auto refused = managed.call("PUT", hardware::selector_document({}));
+    execution::allocate_input = allocator;
+    REQUIRE(refused.status == 503 && refused.body.find("saved_settings_workspace_unavailable") != std::string::npos);
+    REQUIRE(managed.f.store.healthy() && managed.f.store.config_sequence() == revision_before_refusal &&
+            managed.f.flash.bytes == flash_before_refusal && managed.f.store.filters() == settings);
+    const auto raw_size = managed.f.store.stored_bytes();
+    REQUIRE(raw_size == fixture.store.stored_bytes());
+    // Restore the old-reader encoding through the current public endpoint.
+    REQUIRE(managed.call("PUT",hardware::selector_document({})).status == 200);
+    REQUIRE(managed.f.store.filters() == hardware::FilterSettings{} &&
+            managed.f.store.stored_bytes() < raw_size && managed.scheduler.hardware_restart_required());
+
+    for (unsigned i = 0; i < 8; ++i) {
+        rf::FilterCoverage coverage(settings);
+        const auto hz = chip.ranges[i].low_hz;
+        coverage.include(hz * 1'000'000'000ULL, hz * 1'000'000'000ULL + 1);
+        REQUIRE(coverage.selection() == int(1U << i));
+        rf::FilterCoverage edge(settings);
+        edge.include(hz * 1'000'000'000ULL, hz * 1'000'000'000ULL);
+        REQUIRE(edge.selection() == -2);
+    }
+    auto more = chip.ranges.back();
+    more.name = "Extra";
+    chip.ranges.push_back(more);
+    REQUIRE(!fixture.store.save_filters(settings));
+    REQUIRE(fixture.store.config_sequence() == reboot.config_sequence());
+    chip.ranges.pop_back();
+    chip.mode = hardware::FilterMode::Binary;
+    for (unsigned pattern = 0; pattern < 256; ++pattern) {
+        chip.ranges[0].binary = chip.ranges[4].binary = pattern;
+        rf::FilterCoverage coverage(settings);
+        // 30 m and 20 m share one byte, including when it is logical zero.
+        coverage.include(10'100'000'000'000'000, 14'100'000'000'000'000);
+        coverage.include(14'100'000'000'000'000, 14'100'000'000'000'001);
+        REQUIRE(coverage.selection() == int(pattern));
+    }
+    chip.ranges[4].binary.reset();
+    rf::FilterCoverage missing(settings);
+    missing.include(10'100'000'000'000'000, 14'100'000'000'000'000);
+    REQUIRE(missing.selection() == -2);
+    chip.ranges[1].low_hz = chip.ranges[0].high_hz;
+    REQUIRE(!hardware::validate_filters(settings, {}).empty());
+    chip.ranges[1].channel = chip.ranges[0].channel;
+    chip.ranges[1].binary = chip.ranges[0].binary;
+    REQUIRE(hardware::validate_filters(settings, {}).empty());
+    chip.intermediate.reset();
+    chip.idle = 0;
+    chip.ranges.clear();
+    chip.variant = hardware::ExpanderVariant::Pcf8574A;
+    chip.address = 0x38;
+    REQUIRE(fixture.store.save_filters(settings));
+    REQUIRE(reboot.load() && reboot.filters() == settings);
+    config.pins.rf = 4;
+    REQUIRE(!fixture.store.save(config));
+    config.pins.rf.reset();
+    config.pins.engine = hardware::PinPlan::Engine::I2c;
+    config.pins.i2c_pair = 1;
+    config.si5351.emplace();
+    config.si5351->synthesis.reference_hz = 25'000'000;
+    config.si5351->synthesis.reference = rf::si5351::Reference::ExternalXa;
+    REQUIRE(standalone::validate_rf_configuration(config, settings).empty());
+    chip.pair = 2;
+    REQUIRE(!standalone::validate_rf_configuration(config, settings).empty());
+    chip.pair = 7;
+    REQUIRE(standalone::validate_rf_configuration(config, settings).empty());
+    config.si5351->loopback_input = 7;
+    config.si5351->synthesis.loopback = rf::si5351::Output::Clk2;
+    REQUIRE(!standalone::validate_rf_configuration(config, settings).empty());
+    chip.address = 0x27;
+    REQUIRE(!hardware::validate_filters(settings, {}).empty());
+    chip.address = 0x3f;
+    chip.idle.reset();
+    REQUIRE(!hardware::validate_filters(settings, {}).empty());
+}
+
 void admission_and_adapter() {
     auto s = selected();
     rf::FilterCoverage coverage(s);
@@ -259,6 +555,82 @@ execution::Job tone() {
     j.events.push_back({0, 1'000'000, true, 14'100'000'000'000'000});
     j.total_duration_ns = 1'000'000;
     return j;
+}
+void expander_execution(unsigned stop_stage = 0) {
+    constexpr std::uint64_t start = 2'000'000'000;
+    struct TimedPort : Port {
+        Driver& hw;
+        bool callback = false;
+        std::uint64_t duration = 180'000;
+        std::vector<unsigned> written;
+        explicit TimedPort(Driver& driver) : hw(driver) {}
+        std::uint64_t now_ns() const override { return hw.now; }
+        int write(unsigned addr, std::span<const std::uint8_t> bytes, bool no_stop, std::uint64_t until) override {
+            REQUIRE(!callback && bytes.size() == 1 && !no_stop && addr == 0x20);
+            written.push_back(bytes.front());
+            hw.now += duration;
+            return hw.now < until ? 1 : 0;
+        }
+    };
+    for (bool required : {false, true}) {
+        for (bool late : {false, true}) {
+            Driver hw;
+            TimedPort port(hw);
+            if (stop_stage) port.duration = 4'990'000;
+            rf::I2cController owner(port, 0);
+            hardware::FilterSettings settings;
+            settings.required = required;
+            settings.release_ms = settings.settle_ms = 250;
+            auto& e = settings.i2c.emplace();
+            e.pair = 1;
+            e.address = 0x20;
+            e.idle = 0x81;
+            e.intermediate = 0;
+            e.inversion_mask = 0xff;
+            e.ranges.push_back({"20 m", 14'000'000, 14'350'000, 3, 0});
+            rf::FilterSelector filters(settings, nullptr);
+            REQUIRE(filters.initialize_expander(owner, true, true, hw.now + 5'000'000));
+            auto j = tone();
+            auto plan = rf::plan_job(j);
+            REQUIRE(plan && filters.prepare(j, *plan));
+            rf::PioDmaSink sink(hw, nullptr, nullptr, &filters);
+            std::array<std::uint32_t, 1> words{};
+            REQUIRE(sink.submit(1, 0, words, 32) && sink.arm(1, start, 32));
+            const auto stop = [&] {
+                REQUIRE(sink.stop(hw.now + 100'000'000));
+                const auto written = port.written.size();
+                // A stale alarm from the retired epoch cannot authorize a new target or RF.
+                hw.handler(hw.context, {rf::DriverEventKind::Alarm, 1, 0});
+                REQUIRE(filters.expander()->known_idle() && !hw.active() && port.written.size() == written);
+            };
+            if (stop_stage == 1) { stop(); continue; }
+            hw.now = start - (required ? settings.preparation_ns() : 1'000'000);
+            sink.poll(hw.now);
+            if (stop_stage == 2) { stop(); continue; }
+            hw.now += 250'000'000;
+            if (required) sink.poll(hw.now);
+            if (stop_stage == 3) { stop(); continue; }
+            hw.now = start - 1;
+            sink.poll(hw.now);
+            port.callback = true;
+            hw.fire();
+            REQUIRE(hw.active());
+            if (stop_stage == 4) { port.callback = false; stop(); continue; }
+            hw.handler(hw.context, {rf::DriverEventKind::DmaComplete, 1, 0});
+            hw.active_ = false;
+            hw.now = start + (late ? 201'000 : 10'000);
+            hw.handler(hw.context, {rf::DriverEventKind::DmaComplete, 1, 1});
+            port.callback = false;
+            if (late) {
+                REQUIRE(sink.poll(hw.now).state == execution::EngineState::Failed);
+                continue;
+            }
+            REQUIRE(sink.poll(hw.now).state == execution::EngineState::Complete);
+            REQUIRE(filters.frame_selector() == (required ? execution::i2c_frame_selector(4) : execution::selector_unused));
+            const std::vector<unsigned> expected = required ? std::vector<unsigned>{0x7e,0xff,0xfb,0x7e} : std::vector<unsigned>{0x7e};
+            REQUIRE(port.written == expected && !sink.output_active());
+        }
+    }
 }
 void production_admission() {
     network_test::Flash flash;
@@ -445,10 +817,14 @@ int main(int argc, char** argv) {
         std::cout << hardware::filter_capabilities() << '\n' << m.call("GET").body << '\n';
         std::cout << "{\"schema\":\"filter-selector\",\"target\":"
                   << application::target(std::string(32, 'a'), m.f.service.status().boot_id)
-                  << ",\"settings\":" << hardware::serialize_filters(selected()) << "}\n";
-        std::cout << m.call("PUT", hardware::serialize_filters(selected())).body << '\n';
+                  << ",\"settings\":" << hardware::selector_document(selected()) << "}\n";
+        std::cout << m.call("PUT", hardware::selector_document(selected())).body << '\n';
         return 0;
     }
+    for (unsigned stage = 0; stage <= 4; ++stage) expander_execution(stage);
+    expander_receipts();
+    controller_transactions();
+    expander_settings();
     management_storage();
     admission_and_adapter();
     production_admission();

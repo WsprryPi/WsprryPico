@@ -112,6 +112,12 @@ class PioDmaSink final : public BlockSink {
     bool queue_tail();
     bool halt_output(std::uint64_t deadline_ns);
     void complete_rf();
+    bool expander_boot() const { return filters_ && filters_->uses_expander(); }
+    void service_expander();
+    SinkReport report_locked();
+    void normal_expander_cleanup(std::uint64_t now);
+    std::optional<std::uint64_t> cleanup_deadline_;
+    bool finish_expander(std::uint64_t until);
     void finish_tail();
     void fault(const char* reason);
     PioDmaHardware& hw_;
