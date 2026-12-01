@@ -108,8 +108,8 @@ header .documentation-help:has(svg):hover{color:#fff}
 
 .timeout-controls{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin-bottom:.5rem}.timeout-controls input{flex:0 1 8rem;width:8rem;min-width:0}.timeout-controls button{margin:0}
 
-/* Local recovery remains reachable before unlocking AP controls. */
-.ap-view .documentation-help,.ap-view .documentation-note{display:none}
+/* Keep online help hidden while the page loads and throughout setup Wi-Fi. */
+:root:not(.lan-view) .documentation-help,:root:not(.lan-view) .documentation-note{display:none}
 
 /* A local copy action remains usable inside authentication-locked fieldsets. */
 #hostname-link-panel{margin:1.5rem 0;max-width:65ch}

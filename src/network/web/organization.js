@@ -38,7 +38,7 @@
   }
   // Setup Wi-Fi has no Internet route; hide online help.
   const apView = location.origin === 'http://192.168.4.1';
-  document.documentElement.classList.toggle('ap-view', apView);
+  document.documentElement.classList.toggle('lan-view', !apView);
   let resetPhrase = '', resetOrigin = 'device-reset-full', resetRunning = false, resetUncertain = false;
   function clearResetConfirmation() {
     $('device-reset-phrase').value='';
