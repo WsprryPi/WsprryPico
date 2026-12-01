@@ -256,6 +256,8 @@ try {
   for(const width of [1280,650,390,360]) {
     await send('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width<600});
     const row=await evaluate('Array.from(document.querySelectorAll(".led-fields select")).map(e=>e.getBoundingClientRect().top)');
+    assert.equal(row.length,3);
+    assert.equal(await evaluate('Array.from(document.querySelectorAll(".led-fields select")).every(e=>e.getBoundingClientRect().height>0)'),true,'LED controls visible at '+width);
     assert.equal(new Set(row).size,1,'LED controls share a row at '+width);
     assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true);
   }
