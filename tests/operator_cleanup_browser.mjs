@@ -237,6 +237,7 @@ try {
   assert.equal(await evaluate('document.querySelector(".documentation-note")'),null);
   assert.equal(await evaluate('!window.dispatchEvent(new Event("beforeunload",{cancelable:true}))'),false,'login readback has no unsaved warning');
   await capture('unlocked');
+  await click('station-link');
   await evaluate('document.getElementById("radio-pins").open=true');
   await click('amplifier-timing-read');await idle();
   await until(()=>evaluate('document.getElementById("amplifier-lead-ms").value==="200"'),'amplifier timing default');
