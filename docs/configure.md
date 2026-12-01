@@ -240,6 +240,10 @@ Choose the idle byte deliberately. Fixed/manual filtering holds that byte after 
 
 Connect GPIO only to suitable **3.3 V logic drivers** with external bias that holds the bank inactive during reset or loss of Pico power. Use 3.3 V SDA/SCL pull-ups and check the voltage of any pull-ups fitted to a breakout. Supply relay coils from a suitable power supply and use compatible logic drivers and coil suppression. PCF8574-family pins power up weak-high and can operate a connected driver before firmware writes the idle byte. Provide independent external transmit inhibition through power-up, reset, and bus loss. Acknowledgement and software delays cannot confirm contact position, simultaneous switching, or physical disconnection. See the [PCF8574 datasheet](https://www.ti.com/lit/ds/symlink/pcf8574.pdf) and [PCF8574A datasheet](https://www.ti.com/lit/ds/scps069h/scps069h.pdf). Declaring a range does not measure filter response, power handling, or RF emissions. Verify the actual RF path before operating.
 
+**KRIDA eight-relay board (B083LFPCK8) and other boards with 5 V I²C signals.** Route both SDA and SCL through a bidirectional I²C level shifter. Connect the Pico 2 W to the 3.3 V signal side, the relay board to the 5 V signal side, and both logic grounds to the shifter ground. Keep each side’s pull-ups tied to its own voltage. A direct connection can put 5 V on the Pico’s GPIO. With RF disabled, verify which relay each output operates and whether it is active-high or active-low before assigning frequency ranges.
+
+Two suitable examples are the [Adafruit four-channel BSS138 converter (#757)](https://www.adafruit.com/product/757) and the [Adafruit STEMMA QT level shifter (#5637)](https://www.adafruit.com/product/5637). The STEMMA QT board takes power on its 5 V side and generates its own 3.3 V rail. With a separately powered Pico, connect only SDA, SCL, and ground on its 3.3 V side.
+
 (led-and-button-settings)=
 ### LED and button settings
 
