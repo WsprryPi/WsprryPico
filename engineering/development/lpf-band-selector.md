@@ -38,21 +38,11 @@ Expander settings use compact tuples in the private standalone-state/5 record. D
 
 Pico browser, authenticated network/Consumer-Radio, and USB management all reach the same handler. WsprryPi validates the descriptor, resource shape, carrier/profile, identity, boot, revision, limits, and confirmed readback before treating a save as successful. Its selected-member resource is `/api/control/v1/member/filter-selector`; native Pi Band GPIO and frequency-suffix behavior remain separate. Unsupported peers refuse explicitly without retrying a different carrier. UI drafts survive reads, errors, and context changes; an uncertain save requires readback before another explicit save.
 
-The 16-range storage fixture uses GP2 RF, GP4/GP5 I²C, eight 16-character channel labels, sixteen 16-character range names, and both assignments in each row. It includes W1AW/FN31 at 10 dBm, a 16-character SSID, a 63-character passphrase, the default NTP host, and a 600-second WSPR recurrence with station scheduling disabled. The public settings occupy 1,794 bytes. The complete stored object occupies 1,584 bytes.
-
-| Change to that fixture | Aggregate bytes | Journal result |
-| --- | ---: | --- |
-| Add GPS | 1,606 | Saved |
-| Add gray-line scheduling | 1,869 | Saved |
-| Use a shared Si5351 bus | 1,933 | Saved |
-| Add a keyed-message recurrence | 1,989 | Refused |
-| Combine shared clock, GPS, gray-line, and eight WSPR schedule rows | 2,491 | Refused |
-
 A capacity refusal reports the required size and the 1,984-byte limit. If the journal cannot reserve write and verification buffers, the request reports a precommit workspace refusal. Both refusals preserve flash contents and the previous revision.
 
 ## Wiring and operation
 
-Use 3.3 V bus pull-ups and suitable relay power, logic drivers, and independent external transmit inhibition. The expander powers up weak-high. A pull-up fitted to a 5 V relay module can expose the Pico to excessive voltage. Verify the actual wiring, polarity, startup levels, mapping, and dwell with RF disabled. ACK establishes byte delivery only. See the [PCF8574 datasheet](https://www.ti.com/lit/ds/symlink/pcf8574.pdf) and [PCF8574A datasheet](https://www.ti.com/lit/ds/scps069h/scps069h.pdf).
+Use 3.3 V bus pull-ups and suitable relay power, logic drivers, and independent external transmit inhibition. The expander powers up weak-high. A pull-up fitted to a 5 V relay module can expose the Pico to excessive voltage. ACK establishes byte delivery only. See the [PCF8574 datasheet](https://www.ti.com/lit/ds/symlink/pcf8574.pdf) and [PCF8574A datasheet](https://www.ti.com/lit/ds/scps069h/scps069h.pdf).
 
 Use **LPF / band selector** under Pico **Station Control → Radio pins**, or the selected member's hardware controls in WsprryPi Fleet. Read the saved selectors and choose the control method. For GPIO, assign a pin and polarity to each output. For I²C, select the wired bus pair, chip variant, and address, then enter the inversion mask and an explicit idle byte. Idle can energize outputs. Assign verified frequency intervals to Simple channels or Binary bytes. The editor retains the other mode’s assignments. Set release and settling for the actual driver/bank, choose the required policy, save while idle, explicitly restart, and read saved/active state again. Keep fixed/manual filtering when automatic selection is unnecessary. Declared coverage does not verify attenuation, insertion loss, power handling, emissions, or suitability for an antenna.
 
@@ -60,4 +50,4 @@ Use **LPF / band selector** under Pico **Station Control → Radio pins**, or th
 
 Registered `filter_selector`, `filter_selector_schema`, and `filter_selector_browser` tests cover closed settings, pin ownership, shared selectors, complete-job nominal/programmed coverage, boot-frozen state, journal failure, identity/revision refusals, A/B/A inhibition, and cleanup under multiple failures. Both production network and USB source-pair suites cover readback, changed limits, malformed documents, and preservation through ordinary saves. The opt-in `operator_cleanup_browser.mjs --filter-ui-only` workflow exercises the shipped editor through the production HTTP/crypto fixture; its driver and output arguments are documented in the [development guide](README.md).
 
-Recorded software acceptance uses candidate changes over Pico `e2fa85e55193e2ce051629ac1787f69600620666` plus documentation revision `d8eec8167c88279835d7d9b61c03055483f42593`, and Pi `e8d10e11c155cfbb4f441e39ae2e42f5f7e08915`, with MbedTLS `0bebf8b8c7f07abe3571ded48a11aa907a1ffb20`. These are edited candidate sources, not clean baseline-revision results. Normal and inhibited Pico 2 W images cross-link with the pinned SDK/toolchain and existing flash, stack, heap, and USB audits. No selector bank, relay timing, filter response, or additional GPIO/RF campaign is qualified by those checks. Physical applicability requires the actual driver, bank, and assembled RF path; amplifier GPIO observations do not establish selector contact timing.
+The selector tests use simulated hardware. Physical selector timing, relay contact operation, and RF filter performance on a Pico-connected bank remain unqualified.
