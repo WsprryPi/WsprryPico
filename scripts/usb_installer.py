@@ -1123,7 +1123,9 @@ def selected(serial, mode=None, parent=None):
     return device
 
 
-def require_operation_mode(operation, board):
+def require_operation_mode(operation, board, direct=False):
+    if direct and operation == 'upgrade' and board['mode'] == 'bootsel':
+        return
     if operation == 'erase':
         require(board['mode'] in ('application', 'bootsel'), 'Unsupported Pico mode for erase')
         return
@@ -1132,7 +1134,7 @@ def require_operation_mode(operation, board):
         return
     if operation == 'upgrade':
         message = (f"Pico {board['serial']} is in BOOTSEL. An upgrade needs running WsprryPico firmware "
-                   'to read and preserve its settings.\n\n'
+                   'unless --installed-bundle or --from-transaction identifies the direct BOOTSEL upgrade baseline.\n\n'
                    'First installation: rerun with install instead of upgrade, keeping the same firmware options. '
                    'Install checks the flash and refuses existing saved data.\n\n'
                    'Existing firmware: reconnect without holding BOOTSEL, then retry upgrade. '
@@ -1889,7 +1891,7 @@ def prune_transactions(root, *, retain_history=False, keep=None, admit=True):
 
 def trim_finished_history(record, path):
     """Bound finished history without changing the flash result or losing recovery."""
-    if record.get('operation') == 'erase' or record.get('recovery_required') is not False or record.get('record_write_failed'):
+    if record.get('direct_bootsel') or record.get('operation') == 'erase' or record.get('recovery_required') is not False or record.get('record_write_failed'):
         return
     try:
         # An existing operation may finish while eight other records need recovery.
@@ -2017,6 +2019,73 @@ def erase_transaction(args):
         return finish_erase(args, record, path)
 
 
+def private_input(path, maximum):
+    require(path.is_file() and not path.is_symlink() and path.stat().st_uid == os.getuid() and
+            path.stat().st_mode & 0o077 == 0 and path.stat().st_size <= maximum,
+            'Invalid private transaction input: ' + path.name)
+    return path.read_bytes()
+
+
+def direct_baseline(args, board, candidate, root):
+    prior_path = getattr(args, 'from_transaction', None)
+    prior = snapshot = None
+    if prior_path:
+        path = prior_path.expanduser().absolute()
+        require(path.name == 'transaction.json' and path.parent.parent == root and path.parent.is_dir(),
+                'Select a retained transaction in the selected state directory')
+        private_directory(path.parent)
+        prior = decode(private_input(path, 65536))
+        require(prior.get('schema') == 'wsprrypico-usb-transaction/1' and
+                prior.get('operation') == 'upgrade' and prior.get('serial') == board['serial'] and
+                prior.get('parent') == board['parent'] and prior.get('program_authorized') is True and
+                prior.get('preserved') is True and prior.get('protect_history') is True and
+                prior.get('stage') == 'failed' and prior.get('failure_stage') in
+                ('programmed_and_flash_verified', 'launching_verification_boot',
+                 'application_verified_maintenance_held', 'verification_release_requested'),
+                'Prior transaction lacks same-board verified programming')
+        files, previous, old_image = transaction_bundle(path, prior)
+        before = private_input(path.parent / 'before.bin', FLASH_SIZE)
+        require(len(before) == FLASH_SIZE and sha(before) == prior.get('backup_sha256') and
+                sha(before[preserved_start(previous):]) == prior.get('persistent_sha256') and
+                re.fullmatch(HEX64, prior.get('history_sha256', '')),
+                'Prior transaction backup or History binding is invalid')
+        snapshot = decode(private_input(path.parent / 'preflight.json', MAX_DOWNLOAD))
+        require(snapshot['serial'] == board['serial'] and snapshot['parent'] == board['parent'] and
+                snapshot['target']['device_id'] == device_id(board['serial']), 'Wrong retained snapshot')
+        admit_snapshot(snapshot)
+    else:
+        files = read_bundle(args.installed_bundle)
+        previous, old_image = (verify_local(files) if 'local-build.json' in files else
+                               verify_bundle(files, args.branch))
+    require(preserved_start(previous) == preserved_start(candidate) == HISTORY_START and
+            not getattr(args, 'initialize_history_storage', False),
+            'Direct upgrade requires identical current storage layouts')
+    return files, previous, old_image, prior, snapshot
+
+
+def check_direct_flash(before, old_image, manifest, prior):
+    require(len(before) == FLASH_SIZE and before[:len(old_image)] == old_image,
+            'Installed application differs from verified bundle')
+    if prior:
+        require(sha(history_region(before)) == prior['history_sha256'] and
+                sha(erased_history(before)[preserved_start(manifest):]) == prior['persistent_sha256'],
+                'Live History or other reserved state differs from retained transaction')
+
+
+def check_direct_source(args, previous, candidate, client):
+    old, new = previous['source']['revision'], candidate['source']['revision']
+    if old == new:
+        return
+    checkout = getattr(args, 'source_checkout', None)
+    if checkout:
+        require(command(['git', '--no-replace-objects', '-C', checkout, 'merge-base', old, new]).strip() == old,
+                'Candidate must descend from the installed source')
+    else:
+        compare = client.api('compare/' + old + '...' + new)
+        require(compare['status'] == 'ahead' and compare['merge_base_commit']['sha'] == old,
+                'Downgrade/diverged source is unsupported for saved storage')
+
+
 def transaction(args, files, manifest, image, client=None):
     serial = args.device
     initialize_history = getattr(args, 'initialize_history_storage', False)
@@ -2026,15 +2095,18 @@ def transaction(args, files, manifest, image, client=None):
         require(manifest['update'].get('usb_maintenance') == manifest['update'].get('postboot_verification') == 1,
                 'Selected image lacks guarded upgrade/postboot verification; choose a compatible newer CI image')
     with device_lock(serial):
-        operation_mode = 'bootsel' if args.operation == 'install' else 'application'
-        require(getattr(args, 'selected_mode', operation_mode) == operation_mode,
-                'Selected Pico mode changed; select the same board again before retrying')
         board = selected(serial, parent=getattr(args, 'selected_parent', None))
-        require_operation_mode(args.operation, board)
+        direct = args.operation == 'upgrade' and board['mode'] == 'bootsel'
+        require(getattr(args, 'selected_mode', board['mode']) == board['mode'],
+                'Selected Pico mode changed; select the same board again before retrying')
+        require_operation_mode(args.operation, board, bool(getattr(args, 'from_transaction', None) or
+                                                            getattr(args, 'installed_bundle', None)))
+        require(direct or not (getattr(args, 'from_transaction', None) or getattr(args, 'source_checkout', None)),
+                'Direct upgrade requires the selected board in BOOTSEL')
         tool = programming_picotool(args)
         require(args.board == 'pico2_w', 'Explicit --board pico2_w confirmation is required for BOOTSEL hardware')
         root = private_directory(args.state_dir)
-        prune_transactions(root)
+        prune_transactions(root, retain_history=direct)
         if 'local-build.json' in files or (getattr(args, 'installed_bundle', None) is not None and
                                          (Path(args.installed_bundle) / 'local-build.json').is_file()):
             require(not (root / ('.local-reference-' + serial + '.json')).is_symlink() and
@@ -2060,6 +2132,8 @@ def transaction(args, files, manifest, image, client=None):
                   # preflight must never export a possible installed key.
                   'protect_history': args.operation == 'install' or preserved_start(manifest) == HISTORY_START,
                   'initialize_history': initialize_history}
+        if direct:
+            record['direct_bootsel'] = True
         path = directory / 'transaction.json'
         save_json(path, record)
         try:
@@ -2068,7 +2142,24 @@ def transaction(args, files, manifest, image, client=None):
             candidate = directory / f"WsprryPico-{manifest['firmware_version']}-pico2_w.uf2"
             verify_linked_identity(tool, candidate, manifest)
             snapshot = None
-            if args.operation == 'upgrade':
+            if direct:
+                old_files, old_manifest, old_image, prior, snapshot = direct_baseline(args, board, manifest, root)
+                installed = directory / 'installed'
+                installed.mkdir(mode=0o700)
+                for name, data in old_files.items():
+                    save_bytes(installed / name, data)
+                verify_linked_identity(tool, installed / candidate_asset(old_files, old_manifest)['path'], old_manifest)
+                check_direct_source(args, old_manifest, manifest, client)
+                if snapshot is not None:
+                    admit_saved_grid_storage(snapshot, image)
+                    save_json(directory / 'preflight.json', snapshot)
+                    record['baseline_transaction'] = str(args.from_transaction.absolute())
+                else:
+                    for marker in (b'WsprryPico station-independent GPIO drive settings\0',
+                                   b'WsprryPico GPS and beacon storage 4\0'):
+                        require(marker not in old_image or marker in image, 'Candidate lacks installed settings support')
+                record['saved_baseline'] = 'retained' if snapshot is not None else 'flash'
+            elif args.operation == 'upgrade':
                 terminal_progress(args, 'Read saved settings and check upgrade compatibility...')
                 require(board['mode'] == 'application',
                         'An ordinary upgrade starts in the running application and requires guarded USB maintenance')
@@ -2171,6 +2262,8 @@ def transaction(args, files, manifest, image, client=None):
                         'Initial installation refused: unidentified application bytes exist. Inspect the private backup; '
                         'explicit --replace-unidentified-application is required to replace them while retaining erased saved state.')
                 record['initial_flash'] = classification
+            elif direct:
+                check_direct_flash(before, old_image, manifest, prior)
             else:
                 require(not blank, 'Erased board requires explicit install operation')
                 require(snapshot['serial'] == serial and snapshot['parent'] == board['parent'] and
@@ -2243,7 +2336,9 @@ def verify_application(args, tool, record, path, manifest, snapshot):
     terminal_progress(args, 'Wait for firmware startup and verify saved settings...')
     deadline = time.monotonic() + 40
     observed = None
+    last_denial = None
     while time.monotonic() < deadline:
+        last_denial = None
         try:
             devices = [d for d in discover() if d['serial'] == serial and d['mode'] == 'application']
         except (OSError, plistlib.InvalidFileException):
@@ -2254,18 +2349,25 @@ def verify_application(args, tool, record, path, manifest, snapshot):
             try:
                 observed = public_snapshot(devices[0])
                 break
-            except SerialAccessDenied:
-                raise
+            except SerialAccessDenied as error:
+                # A newly enumerated tty can precede its host access rules.
+                last_denial = error
             except (OSError, Refusal):
                 pass
         time.sleep(.25)
+    if last_denial is not None:
+        raise last_denial
     require(observed and observed['firmware'] == manifest['firmware_version'] and
             observed['source_revision'] == manifest['source'].get('identity', manifest['source']['revision'][:12]),
             'Application identity/version verification failed; manual BOOTSEL recovery required')
     releasing = record.get('verification_release_boot') == observed['target']['boot_id']
     if not releasing:
         admit_snapshot(observed)
-    if record['operation'] == 'upgrade' and not releasing:
+    if record.get('direct_bootsel'):
+        require(observed['target']['device_id'] == device_id(serial) and
+                (observed['config'].get('config') or {}).get('enabled', False) is False,
+                'Direct upgrade requires identified, disabled schedule before verification release')
+    if record['operation'] == 'upgrade' and not releasing and not (record.get('direct_bootsel') is True and record.get('saved_baseline') == 'flash'):
         # Only stable saved representations are compared; boot/pending
         # observations are intentionally separate from durable settings.
         require(saved_semantics(snapshot) == saved_semantics(observed),
@@ -2371,6 +2473,25 @@ def admit_snapshot(snapshot):
             'STOP/suspension is active; resolve it deliberately before an update')
 
 
+def transaction_bundle(path, record):
+    names = ({'local-build.json', decode((path.parent / 'local-build.json').read_bytes())['uf2']['path']} if (path.parent / 'local-build.json').exists() else
+             {'release-manifest.json', 'SHA256SUMS', 'ci-publication.json', 'LICENSE.md',
+             'THIRD_PARTY_NOTICES.md', 'DEPENDENCY-LICENSES.txt', f"WsprryPico-{record['version']}-pico2_w.uf2"})
+    files = {}
+    for name in names:
+        require(Path(name).name == name, 'Invalid bundle member name')
+        member = path.parent / name
+        require(member.is_file() and not member.is_symlink() and member.stat().st_size <= MAX_DOWNLOAD,
+                'Recovery cache is incomplete or unsafe')
+        files[name] = member.read_bytes()
+    manifest, image = verify_local(files) if 'local-build.json' in files else verify_bundle(files, record['branch'])
+    require(manifest['source']['revision'] == record['source'] and
+            manifest['firmware_version'] == record['version'] and
+            candidate_asset(files, manifest)['sha256'] == record['uf2_sha256'],
+            'Recovery bundle differs from original transaction')
+    return files, manifest, image
+
+
 def recover_transaction(args):
     require(args.device and args.yes and args.transaction and args.board == 'pico2_w',
             'Recovery requires --device, --transaction, --board pico2_w and --yes')
@@ -2393,24 +2514,12 @@ def recover_transaction(args):
             (record['version'] == '0.0.0-devel' or version_kind(record['version']) in ('ci', 'prerelease', 'stable')) and
             record['branch'] in ('main', 'devel') and re.fullmatch(HEX40, record['source']),
             'Incompatible or wrong-board recovery record')
-    names = ({'local-build.json', decode((path.parent / 'local-build.json').read_bytes())['uf2']['path']} if (path.parent / 'local-build.json').exists() else
-             {'release-manifest.json', 'SHA256SUMS', 'ci-publication.json', 'LICENSE.md',
-             'THIRD_PARTY_NOTICES.md', 'DEPENDENCY-LICENSES.txt', f"WsprryPico-{record['version']}-pico2_w.uf2"})
-    files = {}
-    for name in names:
-        member = path.parent / name
-        require(member.is_file() and not member.is_symlink() and member.stat().st_size <= MAX_DOWNLOAD,
-                'Recovery cache is incomplete or unsafe')
-        files[name] = member.read_bytes()
-    manifest, image = verify_local(files) if 'local-build.json' in files else verify_bundle(files, record['branch'])
+    files, manifest, image = transaction_bundle(path, record)
     protected = record.get('protect_history') is True
     protected_image = preserved_start(manifest) == HISTORY_START
     unknown_prior = record['operation'] == 'install' and 'protect_history' in record
     require(protected == (protected_image or unknown_prior),
             'Recovery record History storage policy does not match its verified image')
-    require(manifest['source']['revision'] == record['source'] and
-            candidate_asset(files, manifest)['sha256'] == record['uf2_sha256'],
-            'Recovery bundle differs from original transaction')
     pending_migration = (record.get('manual_bootsel_required') is True and
                          record.get('operation') == 'upgrade' and
                          record.get('failure_stage', record['stage']) == 'awaiting_bootsel' and
@@ -2426,7 +2535,7 @@ def recover_transaction(args):
     require(sha(before) == record.get('backup_sha256') and
             sha(before[preserved_start(manifest, record):]) == record.get('persistent_sha256'), 'Recovery backup integrity mismatch')
     snapshot_path = path.parent / 'preflight.json'
-    snapshot = decode(snapshot_path.read_bytes()) if record['operation'] == 'upgrade' else None
+    snapshot = decode(snapshot_path.read_bytes()) if record['operation'] == 'upgrade' and not (record.get('direct_bootsel') is True and record.get('saved_baseline') == 'flash') else None
     tool = programming_picotool(args)
     with device_lock(args.device):
         board = selected(args.device, parent=record['parent'])
@@ -2647,7 +2756,7 @@ def emit_result(args, result):
     terminal_message('')
 
 
-def select_interactive_device(operation):
+def select_interactive_device(operation, direct=False):
     """Read a deliberate selection from the terminal, never piped stdin."""
     unavailable = 'Interactive Pico selection needs a terminal; use discover and --device SERIAL for unattended use'
     require(sys.stderr.isatty(), unavailable)
@@ -2682,7 +2791,7 @@ def select_interactive_device(operation):
                 device = devices[int(answer) - 1]
                 # A disconnected/moved board never becomes another menu entry.
                 selected(device['serial'], device['mode'], device['parent'])
-                require_operation_mode(operation, device)
+                require_operation_mode(operation, device, direct)
                 print('Selected Pico ' + device['serial'] + '.', file=sys.stderr, flush=True)
                 return device
             print('Enter one of the listed numbers, or press Enter to cancel.', file=sys.stderr, flush=True)
@@ -2770,6 +2879,8 @@ def _main(argv=None, schema_bytes=None, *, human=False):
     parser.add_argument('--bundle', type=Path, help='Previously verified public bundle directory (offline planning/install)')
     parser.add_argument('--require-control-sha256', help='Require the verified image to embed this canonical settings schema SHA-256')
     parser.add_argument('--state-dir', type=Path, default=Path.home() / '.local/state/wsprrypico-usb')
+    parser.add_argument('--from-transaction', type=Path, help='Direct BOOTSEL upgrade using a flash-verified failed upgrade and its retained settings')
+    parser.add_argument('--source-checkout', type=Path, help='Local Git ancestry proof for a direct BOOTSEL upgrade')
     parser.add_argument('--transaction', type=Path, help='Exact private transaction.json for explicit same-board recovery')
     parser.add_argument('--json-only', action='store_true', help='Emit JSON and disable terminal prompts and guidance (redirected stdout also retains JSON)')
     args = parser.parse_args(argv)
@@ -2810,6 +2921,9 @@ def _main(argv=None, schema_bytes=None, *, human=False):
         require(args.require_control_sha256 is None or
                 (args.operation in ('plan', 'upgrade') and re.fullmatch(HEX64, args.require_control_sha256)),
                 'A settings schema SHA-256 is supported only for firmware plan or upgrade')
+        if args.from_transaction or args.source_checkout:
+            require(args.operation == 'upgrade' and args.device and not (args.from_transaction and args.installed_bundle),
+                    'Select an explicit upgrade device and one BOOTSEL baseline')
         if os.environ.get('WSPRRY_PICO_SERIAL_ACCESS_RETRIED') == '1':
             serial = os.environ.get('WSPRRY_PICO_SERIAL_ACCESS_SERIAL')
             parent = os.environ.get('WSPRRY_PICO_SERIAL_ACCESS_PARENT')
@@ -2821,10 +2935,11 @@ def _main(argv=None, schema_bytes=None, *, human=False):
             require(args.board == 'pico2_w', 'Explicit --board pico2_w confirmation is required for BOOTSEL hardware')
             if not args.device:
                 require(human and not args.json_only, 'Programming requires explicit --device SERIAL for unattended use')
-                device = select_interactive_device(args.operation)
+                device = (select_interactive_device(args.operation, direct=True) if args.installed_bundle else
+                          select_interactive_device(args.operation))
             else:
                 device = selected(args.device)
-                require_operation_mode(args.operation, device)
+                require_operation_mode(args.operation, device, bool(args.from_transaction or args.installed_bundle))
             args.device, args.selected_parent, args.selected_mode = device['serial'], device['parent'], device['mode']
             terminal_progress(args, f"Pico {args.device} / USB port {device['parent']}")
             if human:
@@ -2841,7 +2956,8 @@ def _main(argv=None, schema_bytes=None, *, human=False):
                     'Erase requires --board pico2_w --yes')
             if not args.device:
                 require(human and not args.json_only, 'Erase requires explicit --device SERIAL for unattended use')
-                device = select_interactive_device(args.operation)
+                device = (select_interactive_device(args.operation, direct=True) if args.installed_bundle else
+                          select_interactive_device(args.operation))
                 args.device, args.selected_parent, args.selected_mode = device['serial'], device['parent'], device['mode']
             if human:
                 managed_tool = prepare_standalone_picotool(args)
@@ -3030,7 +3146,9 @@ def continue_with_serial_access(retry, argv):
                      '--device', args.device, '--board', 'pico2_w', '--yes',
                      '--picotool=' + str(args.picotool), '--state-dir', str(args.state_dir.absolute()),
                      '--tool-cleanup', args.tool_cleanup]
-        for option, value in (('--installed-bundle', args.installed_bundle),
+        for option, value in (('--from-transaction', getattr(args, 'from_transaction', None)),
+                              ('--source-checkout', getattr(args, 'source_checkout', None)),
+                              ('--installed-bundle', args.installed_bundle),
                               ('--require-control-sha256', args.require_control_sha256)):
             if value is not None:
                 arguments += [option, str(value)]

@@ -54,7 +54,7 @@ err_t PicoHttpServer::accept(void* context, tcp_pcb* pcb, err_t err) {
     slot->pcb = pcb;
     slot->interface = interface;
     slot->transaction = self.next_transaction_++;
-    slot->accepted_ms = time_us_64() / 1000;
+    slot->progress_ms = time_us_64() / 1000;
     ++self.diagnostics_.accepted;
     tcp_arg(pcb, &*slot);
     tcp_recv(pcb, receive);
@@ -109,7 +109,11 @@ err_t PicoHttpServer::receive(void* context, tcp_pcb* pcb, pbuf* packet, err_t e
 
 err_t PicoHttpServer::sent(void* context, tcp_pcb*, u16_t count) {
     auto& client = *static_cast<Client*>(context);
-    client.pending -= std::min<std::size_t>(count, client.pending);
+    const auto acknowledged = std::min<std::size_t>(count, client.pending);
+    if (acknowledged) {
+        client.pending -= acknowledged;
+        client.progress_ms = time_us_64() / 1000;
+    }
     // ACK and a following SYN may arrive in the same foreground network poll.
     // Release a fully delivered task here so accept cannot reject that SYN
     // while waiting for the next application poll to reclaim an idle slot.
@@ -154,7 +158,7 @@ bool PicoHttpServer::close(Client& client, bool success, bool freed) {
     client.header_offset = client.body_offset = client.pending = 0;
     client.dispatched = false;
     client.interface = ConsumerInterface::None;
-    client.transaction = client.accepted_ms = 0;
+    client.transaction = client.progress_ms = 0;
     // Clear all per-client storage before application callbacks or slot reuse.
     if (transaction && finish_)
         finish_(context_, transaction, success);
@@ -164,7 +168,7 @@ bool PicoHttpServer::close(Client& client, bool success, bool freed) {
 void PicoHttpServer::step(Client& client, std::uint64_t now) {
     if (!client.pcb)
         return;
-    const bool expired = now - client.accepted_ms >= lifetime_ms;
+    const bool expired = now - client.progress_ms >= timeout_ms;
     if (classify_(context_, client.pcb, false) != client.interface || expired) {
         if (expired)
             ++diagnostics_.deadlines;
@@ -179,6 +183,7 @@ void PicoHttpServer::step(Client& client, std::uint64_t now) {
                                                            client.interface, client.transaction);
         client.headers = client.response.wire_headers();
         client.dispatched = true;
+        client.progress_ms = time_us_64() / 1000;
     }
     if (delivered(client)) {
         close(client, true);
@@ -190,7 +195,10 @@ void PicoHttpServer::step(Client& client, std::uint64_t now) {
     const auto* data = header ? client.headers.data() + client.header_offset
                               : reinterpret_cast<const char*>(body.data());
     const auto remaining = header ? client.headers.size() - client.header_offset : body.size();
-    const auto count = std::min<std::size_t>({remaining, tcp_sndbuf(client.pcb), output_chunk});
+    const bool asset = !header && (!client.response.static_body.empty() ||
+                                   !client.response.static_parts.empty());
+    const auto limit = asset ? asset_chunk : output_chunk;
+    const auto count = std::min<std::size_t>({remaining, tcp_sndbuf(client.pcb), limit});
     if (!count)
         return;
     const auto result = tcp_write(client.pcb, data, static_cast<u16_t>(count), TCP_WRITE_FLAG_COPY);

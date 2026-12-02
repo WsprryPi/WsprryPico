@@ -16,7 +16,7 @@ Materialized JSON still passes the existing JSON validator. Only the closed, typ
 
 ## HTTP and encryption
 
-Port-80 and engineering HTTPS transports consume the response through `body_size` and `body_at`. One connection's output step remains at most 1,024 bytes. Port-80 service still alternates two slots and uses an absolute ten-second connection lifetime. Flash assets retain their borrowed-storage path.
+Port-80 and engineering HTTPS transports consume the response through `body_size` and `body_at`. Generated output uses at most 1,024 bytes per step. Port 80 alternates two slots and can queue up to 2,920 bytes of a borrowed flash asset per step. Requests expire ten seconds after accept. Dispatch starts a ten-second response idle timer that renews when TCP acknowledges outstanding bytes.
 
 Generated consumer replies use a response-owned ChaCha20-Poly1305 context. The existing header, associated data, nonce, sequence, and final tag are unchanged. The cipher advances once per plaintext byte; retries retain the existing ciphertext window. Cipher output is explicitly non-replayable. The host `wire` and `body_text` helpers return an empty result if a source stops before its advertised length, including a replay that needs discarded ciphertext. They never return a partial document or spin on zero progress. Its initialized context remains independent of session key cleanup and is securely destroyed with the response. Plaintext scratch and released output windows are wiped.
 

@@ -16,7 +16,7 @@ A blank device starts setup AP automatically. A saved network unavailable for 60
 
 Activation/physical AP transitions are deferred while output is active, unknown, armed, running, or failed. Automatic outage recovery never invokes the physical stop override or aborts an accepted local job. The next safe state retries automatically. LAN status remains available throughout normal loaded/armed/running operation; mutations retain BUSY and ownership checks. An existing consumer AP radio session retains status and permitted control during RF; commissioning still requires its stricter idle authority. Page loss never aborts, releases, rearms, or restarts a job.
 
-At manual/recovery withdrawal, an existing reply gets at most ten seconds to drain; new AP connections are refused during that drain. HTTP connections and page polling cannot retain the AP without a Wi-Fi association. Each HTTP connection has its existing ten-second total deadline, one request, and bounded buffers. Three fixed consumer login slots are shared between AP and LAN, with at most one pending ordinary login and the existing expiry bounds.
+At manual/recovery withdrawal, an existing reply gets at most ten seconds to drain; new AP connections are refused during that drain. HTTP connections and page polling cannot retain the AP without a Wi-Fi association. Each HTTP connection has one request and bounded buffers. Request receipt has a ten-second deadline. Responses expire after ten seconds without acknowledgment progress. Three fixed consumer login slots are shared between AP and LAN, with at most one pending ordinary login and the existing expiry bounds.
 
 ## Authority, discovery, and security
 

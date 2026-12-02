@@ -87,7 +87,7 @@ unsigned tcp_sndbuf(tcp_pcb* pcb) {
     return 5840 - pcb->pending;
 }
 err_t tcp_write(tcp_pcb* pcb, const void* data, u16_t count, int flags) {
-    check(!pcb->closed && count <= 1024 && flags == TCP_WRITE_FLAG_COPY);
+    check(!pcb->closed && count <= PicoHttpServer::asset_chunk && flags == TCP_WRITE_FLAG_COPY);
     if (pcb->no_memory)
         return ERR_MEM;
     if (pcb->write_fails)

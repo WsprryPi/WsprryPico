@@ -505,15 +505,28 @@ class AutomaticSerialAccessTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(output.getvalue(), '')
 
-    def test_postboot_serial_permission_failure_reaches_repair_without_waiting(self):
+    def test_persistent_postboot_serial_denial_reaches_repair_at_startup_deadline(self):
         with patch.object(installer, 'discover', return_value=[dict(serial=SERIAL, mode='application', parent='3-8')]), \
              patch.object(installer, 'public_snapshot', side_effect=self.denied), \
+             patch.object(installer.time, 'monotonic', side_effect=[0, 0, 39.75, 40]), \
              patch.object(installer.time, 'sleep') as sleep, \
              self.assertRaises(installer.SerialAccessDenied) as caught:
             installer.verify_application(self.options, None, {'serial': SERIAL, 'parent': '3-8'},
                                          Path('/tmp/transaction.json'), {}, None)
         self.assertIs(caught.exception, self.denied)
-        sleep.assert_not_called()
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_postboot_denial_does_not_mask_disappearance_or_port_change(self):
+        board = dict(serial=SERIAL, mode='application', parent='3-8')
+        for devices, message in [([], 'identity/version'), ([dict(board, parent='3-9')], 'device/port changed')]:
+            with self.subTest(devices=devices), \
+                 patch.object(installer, 'discover', side_effect=[[board], devices]), \
+                 patch.object(installer, 'public_snapshot', side_effect=self.denied) as snapshot, \
+                 patch.object(installer.time, 'monotonic', side_effect=[0, 0, 39.75, 40]), \
+                 patch.object(installer.time, 'sleep'), self.assertRaisesRegex(installer.Refusal, message):
+                installer.verify_application(self.options, None, dict(serial=SERIAL, parent='3-8'),
+                                             Path('/tmp/transaction.json'), {}, None)
+            snapshot.assert_called_once_with(board)
 
     def test_recovery_lock_failure_keeps_existing_recovery_requirement(self):
         self.stack.close()
@@ -959,6 +972,9 @@ class InstallerTests(unittest.TestCase):
     def test_modern_upgrade_and_same_boot_recovery_preserve_all_banks(self):
         self.upgrade_transaction()
 
+    def test_first_upgrade_completes_when_reconnected_serial_permissions_settle(self):
+        self.upgrade_transaction(reconnect_denials=2)
+
     def test_postboot_semantic_mismatch_never_releases_maintenance(self):
         self.upgrade_transaction(mismatch=True)
 
@@ -1113,14 +1129,44 @@ class InstallerTests(unittest.TestCase):
             with self.assertRaises(installer.Refusal):installer.installed_local(root,'0'*16,{'source_revision':'a'*12},flash)
             self.assertNotIn('backup',next(root.glob('.local-reference-*.json')).read_text())
 
-    def upgrade_transaction(self,mismatch=False,fault=False,declined=False,old_network_failure=False,recovery_retries=False,programming_recovery=False,migration=False,migration_failure=None,version=None,old_version=None):
+    def test_direct_upgrade_takes_only_postboot_snapshot(self):
+        self.upgrade_transaction(direct="flash")
+
+    def test_direct_upgrade_binds_prior_snapshot_and_releases_verification(self):
+        self.upgrade_transaction(direct="retained")
+
+    def test_direct_admission_checks_application_reserved_and_history_independently(self):
+        before = bytes(installer.FLASH_SIZE)
+        manifest = {'update': {'application_end': '103ea000'}}
+        prior = {'protect_history': True}
+        installer.save_upgrade_backup(prior, manifest, before)
+        installer.check_direct_flash(before, before[:32], manifest, prior)
+        for offset in (0, installer.HISTORY_START, installer.HISTORY_END):
+            with self.subTest(offset=offset):
+                changed = bytearray(before)
+                changed[offset] ^= 1
+                with self.assertRaises(installer.Refusal):
+                    installer.check_direct_flash(bytes(changed), before[:32], manifest, prior)
+
+    def upgrade_transaction(self,mismatch=False,fault=False,declined=False,old_network_failure=False,recovery_retries=False,programming_recovery=False,migration=False,migration_failure=None,version=None,old_version=None,direct=False,reconnect_denials=0):
         files,manifest,_=fixture(modern=True,version=version); image=b'A'*256+b'B'*256
         old_files,old_manifest,_=fixture(modern=True,version=old_version) if old_version else fixture() if migration else (files,manifest,None)
         before=bytearray(b'\xff'*installer.FLASH_SIZE);before[:len(image)]=image
         for offset in range(installer.PERSISTENT_START,installer.FLASH_SIZE,4096):before[offset+17]=71
         original=bytes(before); commands=[]; phase=['application','verification']; snapshots=[0]
+        if direct:
+            phase[0] = 'bootsel'
+            manifest['update']['application_end'] = '103ea000'
         board=lambda:dict(serial=SERIAL,parent='changed' if migration_failure=='wrong_port' and phase[0]=='bootsel' else 'fixed',mode=phase[0],ports={'4':'fixture'})
         def snapshot(_, *, pre_reset_upgrade=False):
+            nonlocal reconnect_denials
+            if not pre_reset_upgrade and reconnect_denials:
+                self.assertEqual(phase, ['application','verification'])
+                reconnect_denials -= 1
+                raise installer.SerialAccessDenied('tty permissions settling', 'fixture')
+            if direct:
+                self.assertEqual(phase[0], 'application')
+                self.assertFalse(pre_reset_upgrade)
             snapshots[0]+=1
             return dict(serial=SERIAL,parent='fixed',target=dict(scope='member',device_id=installer.device_id(SERIAL),boot_id='b'*32),
                 revision='"4"',firmware=('0.1.0-ci.2.1' if old_network_failure else old_manifest['firmware_version']) if snapshots[0]==1 else manifest['firmware_version'],source_revision=manifest['source']['revision'][:12],
@@ -1155,6 +1201,36 @@ class InstallerTests(unittest.TestCase):
             def finish_verification(self,_):phase[1]='idle'
         with tempfile.TemporaryDirectory() as temporary:
             args=SimpleNamespace(operation='upgrade',device=SERIAL,board='pico2_w',yes=True,branch='devel',picotool='fixture',state_dir=Path(temporary))
+            if direct:
+                baseline = tempfile.TemporaryDirectory()
+                self.addCleanup(baseline.cleanup)
+                args.installed_bundle = Path(baseline.name)
+                for name, data in files.items():
+                    (args.installed_bundle / name).write_bytes(data)
+                verifier = patch.object(installer, 'verify_bundle', return_value=(manifest, image))
+                verifier.start()
+                self.addCleanup(verifier.stop)
+                if direct == "retained":
+                    parent = Path(temporary) / (SERIAL + '-parent')
+                    parent.mkdir(mode=0o700)
+                    for name, data in files.items():
+                        installer.save_bytes(parent / name, data)
+                    prior = dict(schema='wsprrypico-usb-transaction/1', operation='upgrade',
+                                 serial=SERIAL, parent='fixed', version=manifest['firmware_version'],
+                                 branch='devel', source=manifest['source']['revision'],
+                                 uf2_sha256=installer.candidate_asset(files, manifest)['sha256'],
+                                 program_authorized=True, preserved=True, protect_history=True,
+                                 stage='failed', failure_stage='launching_verification_boot',
+                                 recovery_required=True)
+                    installer.save_upgrade_backup(prior, manifest, original)
+                    installer.save_bytes(parent / 'before.bin', installer.erased_history(original))
+                    phase[0] = 'application'
+                    installer.save_json(parent / 'preflight.json', snapshot(board()))
+                    snapshots[0] = 0
+                    phase[0] = 'bootsel'
+                    args.from_transaction = parent / 'transaction.json'
+                    args.installed_bundle = None
+                    installer.save_json(args.from_transaction, prior)
             info=' name: WsprryPico\n version: '+manifest['firmware_version']+'\n description: Standalone PIO/DMA RF '+manifest['source']['revision'][:12]+'\n pico_board: pico2_w\n target chip: RP2350\n'
             with patch.object(installer,'private_directory',return_value=Path(temporary)), \
                  patch.object(installer,'device_lock',lambda _:contextlib.nullcontext()), \
@@ -1217,14 +1293,19 @@ class InstallerTests(unittest.TestCase):
                             self.assertEqual(json.loads(args.transaction.read_text())['failure_stage'],'launching_verification_boot')
                             self.assertEqual(phase[1],'verification')
                     self.assertEqual(installer.recover_transaction(args)['stage'],'complete')
-            record=json.loads(next(Path(temporary).glob('*/transaction.json')).read_text())
+            if direct:
+                self.assertEqual(snapshots[0], 2)  # Upgrade and its explicit recovery replay.
+                self.assertEqual(result['saved_baseline'], direct)
+                self.assertEqual(phase[1], 'idle')
+            record=json.loads((args.transaction if direct else next(Path(temporary).glob('*/transaction.json'))).read_text())
             if declined or old_network_failure:
                 self.assertIn('refused' if declined else 'network unavailable', record['failure_reason'])
             self.assertEqual(record['recovery_required'],mismatch or fault)
             self.assertEqual(len([a for a in commands if a[0]=='load']),0 if declined or old_network_failure else 4 if programming_recovery else 2)
             if declined or old_network_failure:
                 self.assertEqual(phase[0],'application');self.assertFalse(list(Path(temporary).glob('*/before.bin')));return
-            self.assertEqual(next(Path(temporary).glob('*/after.bin')).read_bytes()[installer.PERSISTENT_START:],original[installer.PERSISTENT_START:])
+            expected = installer.erased_history(original) if direct else original
+            self.assertEqual(next(Path(temporary).glob('*/after.bin')).read_bytes()[installer.PERSISTENT_START:],expected[installer.PERSISTENT_START:])
 
     def test_initial_classification_distinguishes_e10_from_saved_state(self):
         data=bytearray(b'\xff'*installer.FLASH_SIZE)

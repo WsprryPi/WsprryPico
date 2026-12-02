@@ -13,8 +13,8 @@ The AP recovery page and encrypted User wipe exchange remain independent of Wi-F
 | HTTP input | Existing 2048-byte headers and 32768-byte body maximum; narrower setup-route limits retained |
 | Header admission | Raw-prefix growth requires 5120 bytes of workspace; the completed header separately admits method/path, strings, and map nodes using its byte and field counts; both retain the 32768-byte authority reserve, and pressure refuses the connection before allocation |
 | Body admission | Existing shared paged-buffer admission; already reserved body pages continue without requiring another header allowance |
-| Output | At most one 1024-byte chunk per task per poll; first task alternates each poll; immutable assets borrow flash storage |
-| Lifetime | Absolute ten seconds from accept, including partial input and stalled ACKs; traffic does not extend it |
+| Output | At most one write of 2920 bytes for static assets or 1024 bytes for other output per task per poll; first task alternates each poll; immutable assets borrow flash storage |
+| Lifetime | Ten seconds from accept to dispatch. Dispatch starts a ten-second idle timeout renewed by acknowledgments of outstanding response bytes |
 | HTTP exchange | One request/connection, no pipelining or keepalive extension |
 | Delivery identity | Monotonic high-bit transaction namespace; stop/start does not reset it; exhaustion fails admission before reuse |
 | Other transports | Engineering HTTPS remains two slots; existing aggregate four TCP PCBs, 32 KiB lwIP heap, and packet/segment pools remain unchanged |

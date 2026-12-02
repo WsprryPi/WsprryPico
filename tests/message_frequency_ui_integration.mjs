@@ -24,6 +24,22 @@ async function capture(name,target='job-heading'){
     await cdp.send('Emulation.setDeviceMetricsOverride',{width:view.width,height:view.height,deviceScaleFactor:1,mobile:view.name==='mobile'});
     await cdp.evaluate(`document.getElementById(${JSON.stringify(target)}).scrollIntoView({block:'start'})`);
     assert.equal(await cdp.evaluate('document.documentElement.scrollWidth>innerWidth'),false,'horizontal overflow');
+    if (['qrss','fskcw','dfcw'].includes(name.split('-').at(-1))) {
+      const boxes=await cdp.evaluate(`['message-mode','message-frequency','message-shift'].map(id=>{
+        const {top,bottom,left,height}=document.getElementById(id).getBoundingClientRect();
+        return {top,bottom,left,height};
+      })`);
+      assert.ok(boxes.every(box=>box.height>0));
+      for (const [index,box] of boxes.slice(1).entries()) {
+        if (view.name==='desktop') {
+          assert.equal(box.top,boxes[0].top,'CW control top edge');
+          assert.equal(box.bottom,boxes[0].bottom,'CW control bottom edge');
+        } else {
+          assert.equal(box.left,boxes[0].left,'CW mobile column');
+          assert.ok(box.top>=boxes[index].bottom,'CW mobile field order');
+        }
+      }
+    }
     if(process.env.PICO_BROWSER_NO_CAPTURE==='1')continue;
     const png=await cdp.send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
     await writeFile(path.join(output,`${name}-${view.name}.png`),Buffer.from(png.data,'base64'));

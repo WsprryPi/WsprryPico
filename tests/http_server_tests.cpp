@@ -64,7 +64,7 @@ unsigned tcp_sndbuf(tcp_pcb* pcb) {
     return 5840 - pcb->pending;
 }
 err_t tcp_write(tcp_pcb* pcb, const void* data, u16_t count, int flags) {
-    check(!pcb->closed && count <= 1024 && flags == TCP_WRITE_FLAG_COPY);
+    check(!pcb->closed && count <= PicoHttpServer::asset_chunk && flags == TCP_WRITE_FLAG_COPY);
     if (pcb->no_memory)
         return ERR_MEM;
     if (pcb->write_fails)
@@ -110,13 +110,17 @@ struct Harness {
         self.handled.push_back(transaction);
         self.input = request.buffered_body;
         HttpResponse response;
-        if (request.path == "/large") {
+        if (request.path == "/large" || request.path == "/parts") {
             static const std::string body(16000, 'x');
             if (self.generated)
                 response.generated_body =
                     wsprrypico::execution::make_response_source<wsprrypico::execution::TextResponseSource>(
                         body);
-            else
+            else if (request.path == "/parts") {
+                static const std::array parts{std::string_view(body).substr(0, 7001),
+                                              std::string_view(body).substr(7001)};
+                response.static_parts = parts;
+            } else
                 response.static_body = body;
         } else if (request.path == "/post") {
             check(request.body_view().size() == 4096);
@@ -205,6 +209,47 @@ void stalled_output() {
     h.request(reused);
     h.complete(reused);
     check(h.handled.back() != h.handled.front() && h.server.connections() == 0);
+}
+void response_progress_deadline() {
+    Harness h;
+    tcp_pcb active, stalled;
+    h.accept(active);
+    h.accept(stalled);
+    now_ms = 9000;
+    h.request(active, "/parts");
+    h.request(stalled, "/large");
+    h.server.poll();
+    h.ack(stalled);
+    stalled.no_memory = true;
+    for (unsigned i = 0; !active.closed; ++i) {
+        check(i < 12);
+        now_ms += 5000;
+        h.ack(active);
+        if (!stalled.closed)
+            stalled.sent(stalled.arg, &stalled, 0);
+        h.server.poll();
+        if (i == 0)
+            check(active.pending == PicoHttpServer::asset_chunk);
+        check(stalled.aborted == (i >= 1));
+    }
+    check(!active.aborted && active.wire.ends_with(std::string(16000, 'x')));
+    check(h.server.diagnostics().completed == 1 && h.server.diagnostics().deadlines == 1);
+}
+void partial_ack_then_stall() {
+    Harness h;
+    tcp_pcb client;
+    h.accept(client);
+    h.request(client, "/large");
+    h.server.poll();
+    now_ms = 8000;
+    --client.pending;
+    check(client.sent(client.arg, &client, 1) == ERR_OK);
+    now_ms = 17999;
+    h.server.poll(); // Queuing more bytes cannot renew the last peer ACK.
+    check(!client.closed && client.pending > PicoHttpServer::asset_chunk);
+    now_ms = 18000;
+    h.server.poll();
+    check(client.aborted && !h.finished.at(h.handled.front()));
 }
 void generated_output() {
     Harness h;
@@ -451,6 +496,8 @@ void startup_and_reclamation() {
 int main() {
     slow_upload();
     stalled_output();
+    response_progress_deadline();
+    partial_ack_then_stall();
     generated_output();
     failures();
     interface_and_stop();

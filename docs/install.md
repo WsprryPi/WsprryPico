@@ -71,7 +71,7 @@ curl -fsSL \
 
 Choose the intended Pico from the numbered menu. The installer checks existing flash before programming the selected verified development image. It stops if it finds existing saved data.
 
-For an existing WsprryPico, complete [the update preparation below](#preserve-settings-during-an-update), leave its firmware running, and replace `install` with `upgrade` in the command. Starting an upgrade in BOOTSEL stops before downloading tools or firmware. Reconnect without holding BOOTSEL before retrying. If an update already has a retained transaction, use its printed recovery command.
+For an existing WsprryPico, use `upgrade`. A running Pico supplies its settings through USB and the installer requests BOOTSEL when ready. If the running application cannot provide settings, the local installer can start a preserving upgrade directly in BOOTSEL using the exact installed bundle or a retained same-board transaction. See [direct BOOTSEL upgrades](#direct-bootsel-upgrades).
 
 The selection menu and any picotool download or cleanup questions use the terminal rather than the piped script input. Optional `--device SERIAL` selection bypasses the menu; unattended use requires it and the explicit download/cleanup options below. Resolve reported network or DNS errors before retrying. If an installer transaction was created, follow its status and recovery guidance before starting another update.
 
@@ -297,7 +297,7 @@ Once you can access the Pico as your ordinary user, return to the installer. If 
 
 ### Check running-firmware serial access
 
-Picotool-only sudo grants BOOTSEL programming access. Your ordinary account still needs access to the running firmware's USB serial ports for settings checks and verification after restart.
+Picotool-only sudo grants BOOTSEL programming access. Your ordinary account still needs access to the running firmware's USB serial ports for settings checks and verification after restart. After the Pico restarts, keep it connected. The installer waits up to 40 seconds for the board and its serial port to become accessible, then checks the saved settings.
 
 In an ordinary-user Linux terminal, a serial permission failure on a `dialout`-owned device triggers automatic access setup. The same repair applies to WsprryPi's protected Pico USB lock directory. The installer uses sudo to add your account to `dialout`, preserving other memberships, reports the change, and continues in a process with that group enabled. Sudo may ask for your login password. An account already listed in `dialout` needs only the process refresh. The installer keeps the same downloaded code and schema; an existing recovery transaction is resumed instead of repeating programming. No logout or separate command is needed for that run. Existing unrelated shells retain their previous groups. Imported, redirected, JSON-only, and unattended runs do not change group membership or request sudo for serial access.
 
@@ -347,3 +347,16 @@ For destructive erase, see [Recovery and reset](maintain.md#recovery-and-reset).
 ### Use local installer files
 
 The launcher is the small script that downloads and starts the installer. It downloads the installer from GitHub by default, even when local installer files are present. To use local files explicitly, run `bash install_usb.sh --local-installer discover`, or replace `discover` with the intended operation and its options. Place `--local-installer` before the operation. Keep `usb_installer.py` and `ci/release-manifest-2.schema.json` beside the saved launcher, from the same source revision. Missing local files stop the command with an error. The local option requires a saved launcher; commands piped directly to Bash use GitHub downloads.
+
+
+### Direct BOOTSEL upgrades
+
+For a Pico with the current History storage layout, connect the board in BOOTSEL and use the shared installer with the exact candidate bundle. Supply the private transaction from a previous settings-preserving upgrade that completed flash verification and failed during postboot verification:
+
+```sh
+python3 scripts/usb_installer.py upgrade --branch devel --device SERIAL --board pico2_w --yes --local-bundle NEW_BUNDLE --from-transaction /absolute/path/to/transaction.json --source-checkout /path/to/Pico.git
+```
+
+The installer checks the serial, USB port, actual installed image, reserved flash and separate History digest against the retained evidence. After programming, it verifies flash, reads the new application and compares saved settings with the retained preflight. Keep the previous transaction and both firmware bundles. The new transaction has its own receipt.
+
+If there is no retained snapshot, supply `--installed-bundle OLD_BUNDLE` in place of `--from-transaction`. The complete reserved-flash comparison then provides the preservation baseline. Postboot checks still require the candidate’s identity, readable settings, disabled schedules and idle output before releasing the verification hold. The application never needs to supply a pre-upgrade USB snapshot on either BOOTSEL path. Use `--bundle` for a public candidate or `--local-bundle` for a developer candidate. An optional local Git checkout supplies source ancestry for unpublished revisions.

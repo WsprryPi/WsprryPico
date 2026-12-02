@@ -12,9 +12,9 @@ namespace wsprrypico::network {
 // the foreground lwIP owner; no thread, lock or RF-core work is introduced.
 class PicoHttpServer {
   public:
-    static constexpr std::size_t capacity = 2, output_chunk = 1024;
+    static constexpr std::size_t capacity = 2, output_chunk = 1024, asset_chunk = 2920;
     static constexpr std::size_t header_workspace = HttpParser::header_prefix_workspace;
-    static constexpr std::uint64_t lifetime_ms = 10'000;
+    static constexpr std::uint64_t timeout_ms = 10'000;
     using Classify = ConsumerInterface (*)(void*, const tcp_pcb*, bool accepting);
     using Handle = HttpResponse (*)(void*, const HttpRequest&, ConsumerInterface, std::uint64_t);
     using Finish = void (*)(void*, std::uint64_t, bool delivered);
@@ -46,7 +46,7 @@ class PicoHttpServer {
         PicoHttpServer* owner = nullptr;
         tcp_pcb* pcb = nullptr;
         ConsumerInterface interface = ConsumerInterface::None;
-        std::uint64_t transaction = 0, accepted_ms = 0;
+        std::uint64_t transaction = 0, progress_ms = 0;
         HttpParser parser;
         HttpResponse response;
         std::string headers;
