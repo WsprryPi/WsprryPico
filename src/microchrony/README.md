@@ -108,20 +108,11 @@ settings retain their defaults, including
 `maxslewrate 83333.333`, and `corrtimeratio 3`. These are configuration choices,
 not alternate NTP estimators. The bounded profile withdraws a source after
 eight consecutive unanswered requests, rather than retaining an unreachable
-association for the Unix daemon default lifetime. Pico RF carrier correction uses only the independent, persistent manual PPM
-value within its existing ±100 ppm range. NTP-derived RF calibration is rejected;
-legacy candidate diagnostics never grant RF authority. The Pico-to-Pi GPIO pulse
-measurement path is retired. The [UTC/RF contract](../../engineering/development/clock-discipline.md)
-defines compatibility; GPS/PPS input remains selected future work.
+association for the Unix daemon default lifetime.
 
-Supported scope is a bounded IPv4 basic client with a virtual UTC clock. It does
-not implement NTS/MAC authentication, NTP server/peer modes, interleaved or
-extension-field modes, Unix kernel control, NTP reference-clock drivers, GPS/PPS or RTC
-tracking. Pending leap indicators are exposed to the application; leap-second
-execution is not yet a demonstrated Chrony-equivalent behavior. The Pico job
-policy excludes jobs near announced leap transitions. Exhaustive
-worst-case latency, long-term clock behavior and physical RF accuracy remain
-unqualified.
+WsprryPico pairs GPS UTC with the captured PPS edge and passes each qualified observation to `Engine::observe_reference()` for UTC discipline. RF carrier correction separately uses either the saved manual PPM setting or a PPS-derived oscillator correction with manual residual trim. The [GPS/PPS guide](../../engineering/development/gps-pps.md) describes observation pairing and calibration. The [UTC/RF contract](../../engineering/development/clock-discipline.md) covers RF correction policy, legacy diagnostics, and the retired Pico-to-Pi pulse measurement path.
+
+Supported scope is a bounded IPv4 basic client with a virtual UTC clock and an optional reference-clock input. It does not implement NTS/MAC authentication, NTP server/peer modes, interleaved or extension-field modes, Unix kernel control, hardware reference-clock drivers, or RTC tracking. Pending leap indicators are exposed to the application; leap-second execution is not yet a demonstrated Chrony-equivalent behavior. The Pico job policy excludes jobs near announced leap transitions. Exhaustive worst-case latency, long-term clock behavior and physical RF accuracy remain unqualified.
 
 ## Validation
 
