@@ -42,6 +42,13 @@ for document in documents:
         changed['job']['realization']['nominal_sample_hz'] = 138000000
         assert not validator.is_valid(changed)
         changed = copy.deepcopy(document)
+        if document['job']['reference_source'] == 'crystal':
+            wrong = copy.deepcopy(document)
+            wrong['job']['crystal_load_pf'] = None
+            assert not validator.is_valid(wrong)
+            wrong['job']['crystal_load_pf'] = 8
+            wrong['job']['profile_id'] = 'qrp-labs-rev6-25mhz-clk0'
+            assert not validator.is_valid(wrong)
         changed['job']['pad_readback'] = documents[2]['job']['pad_readback']
         assert not validator.is_valid(changed)
 assert not any('test-tone' in value for value in schema['public_resources'])

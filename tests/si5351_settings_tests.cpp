@@ -108,8 +108,7 @@ void qualification_scope() {
     s.synthesis.loopback.reset();
     s.loopback_input.reset();
     REQUIRE(hardware::si5351_profile_matches(pins, s, 138'000'000));
-    REQUIRE(hardware::si5351_ordinary_qualified(pins, s, 138'000'000) ==
-            hardware::si5351_support::qualified);
+    REQUIRE(hardware::si5351_ordinary_supported(pins, s, 138'000'000));
 }
 void measurement_publication_age() {
     const auto m =
@@ -204,7 +203,7 @@ int main(int argc, char** argv) {
         const auto service_policy = standalone::execution_profile(
             matched_profile, standalone::default_ntp_timeout_s,
             hardware::PinPlan::Engine::I2c, false,
-            hardware::si5351_ordinary_qualified(config.pins, *config.si5351, rf::sample_rate));
+            hardware::si5351_ordinary_supported(config.pins, *config.si5351, rf::sample_rate));
         execution::JobService service(f.clock, f.engine, f.identities, service_policy);
         standalone::Scheduler scheduler(f.store, service);
         network::BrowserApi api(service, f.store, scheduler, f.network, std::string(32, 'a'),

@@ -66,7 +66,7 @@ The following graphs show a bare **Pico 2 W GP2** sweep recorded on **24 Novembe
 
 ## Si5351 output
 
-Ordinary firmware supports the [qualified QRP Labs Rev. 6 / 25 MHz TCXO setup](../configure.md#si5351-output-settings). RF comes from the module's CLK0 connector, rather than a Pico RF GPIO. The numeric synthesis range is **8 kHz–160 MHz**, subject to complete-plan validation; this range does not qualify every frequency or configuration. Other module, reference, or drive arrangements require an engineering build.
+Ordinary firmware supports the [25 and 27 MHz oscillator and crystal configurations](../configure.md#si5351-output-settings). RF comes from the module's CLK0 connector, rather than a Pico RF GPIO. The numeric synthesis range is **8 kHz–160 MHz**, subject to complete-plan validation; this range does not qualify every frequency or configuration. Conducted results below describe the QRP Labs Rev. 6 with its 25 MHz TCXO.
 
 ### Band coverage
 

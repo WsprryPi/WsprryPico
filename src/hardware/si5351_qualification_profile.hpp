@@ -13,6 +13,8 @@ inline constexpr unsigned reference_hz = 25000000;
 inline constexpr unsigned transmit_output = 0;
 inline constexpr unsigned loopback_output = 2;
 inline constexpr unsigned loopback_input_gp = 7;
+inline constexpr std::array<unsigned, 2> frequencies{25000000, 27000000};
+inline constexpr std::array<unsigned, 3> loads{6, 8, 10};
 inline constexpr std::array<unsigned, 4> drive_ma{2, 4, 6, 8};
 inline bool supports_drive(unsigned value) { return std::find(drive_ma.begin(), drive_ma.end(), value) != drive_ma.end(); }
 }

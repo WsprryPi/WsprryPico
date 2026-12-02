@@ -510,7 +510,7 @@ int main() {
 #ifdef WSPRRY_PICO_STANDALONE_RF
     const bool boot_ordinary_si5351 =
         store.config() && store.config()->si5351 &&
-        wsprrypico::hardware::si5351_ordinary_qualified(
+        wsprrypico::hardware::si5351_ordinary_supported(
             boot_pins, *store.config()->si5351, clock_get_hz(clk_sys), filter_selector.settings());
     auto config = wsprrypico::standalone::execution_profile(
         true, ntp_timeout_s, boot_pins.engine, WSPRRY_PICO_SI5351_ENGINEERING,

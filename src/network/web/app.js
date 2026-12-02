@@ -2222,13 +2222,14 @@ async function loadAllSettings() {
     for(const [editor,field] of [[grayLineEditor,'gray-line-1-status'],[filterEditor,'filter-selector-controls'],[timingEditor,'amplifier-timing-status'],[frequencyEditor,'standalone-frequency-status'],[calibrationEditor,'rf-calibration-status'],[ntpTimeoutEditor,'ntp-timeout-status'],[driveEditor,'gpio-drive-status']]) {
       try { await editor?.load(); } catch(error) { consolePut(field,error.message); }
     }
-    try { const h=await api('hardware'); const value=checkedHardware(h); if(value.saved && !dirty && !progressEdits.has('pins')) fillPins(value.saved); } catch(error) { consolePut('pins-status',error.message); }
+    let bootPins;
+    try { const h=await api('hardware'); const value=checkedHardware(h); bootPins=value.active; if(value.saved && !dirty && !progressEdits.has('pins')) fillPins(value.saved); } catch(error) { consolePut('pins-status',error.message); }
     if(WsprryControl.supported('si5351',capabilities?.si5351) && si5351Editor) {
       try {
         const observation=await api('si5351');
         const target={scope:'member',device_id:localIdentity?.device_id || operationsTarget?.device_id,boot_id:snapshot?.job.boot_id};
-        if(!WsprrySi5351.readback(observation.data,target) || !observation.revision) throw Error('Si5351 readback is malformed or belongs to another Pico or boot.');
-        si5351Editor.observation(observation.data);
+        if(observation.data?.execution_engine !== capabilities.execution.engine || !WsprrySi5351.readback(observation.data,target) || !observation.revision) throw Error('Si5351 readback is malformed or belongs to another Pico or boot.');
+        si5351Editor.observation(observation.data,bootPins);
       } catch(error) {consolePut('pins-status',error.message);}
     }
     if(controlsUnlocked() && WsprryControl.supported('gps',capabilities?.gps) && gpsEditor) {

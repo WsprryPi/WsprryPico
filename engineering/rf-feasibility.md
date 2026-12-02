@@ -1,6 +1,6 @@
 # RF synthesis model and tradeoffs
 
-This hardware-free comparison uses an ideal 150 MHz reference. The normal application implements that engine at 138 MHz; `WsprryPico-Inhibited` explicitly selects a simulator. The calculations below are analytical estimates, not support for every band or a production RF qualification. The current [Si5351 engine](development/si5351.md#qualified-ordinary-profile) supports the recorded QRP Labs Rev. 6 / 25 MHz TCXO profile. Its planner and scoped conducted results are separate from this analytical study.
+This hardware-free comparison uses an ideal 150 MHz reference. The normal application implements that engine at 138 MHz; `WsprryPico-Inhibited` explicitly selects a simulator. The calculations below are analytical estimates, not support for every band or a production RF qualification. The current [Si5351 engine](development/si5351.md#qualified-ordinary-profile) supports both reference frequencies and wiring types. The recorded QRP Labs Rev. 6 used a 25 MHz TCXO. Its planner and scoped conducted results are separate from this analytical study.
 
 ## Scope and sources
 

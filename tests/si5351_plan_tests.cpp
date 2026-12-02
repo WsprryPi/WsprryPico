@@ -46,6 +46,9 @@ void frequency_plans() {
             }
             assert(p.loopback && p.loopback_pll);
             assert(p.loopback->control & 0x20);
+            const auto feedback_hz = reference * decode(*p.loopback_pll) /
+                                     decode(p.loopback->multisynth) / p.loopback->r_divider;
+            assert(std::fabs(feedback_hz - 1'000'000) < 0.001L);
             assert(std::fabs(p.loopback->achieved_hz - 1'000'000) < 0.001L);
             const auto baseline = plan(config, tones, 0, 0.001L);
             assert(baseline.plan);

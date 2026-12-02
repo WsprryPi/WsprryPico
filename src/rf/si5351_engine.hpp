@@ -28,7 +28,7 @@ class Engine final : public execution::RfEngine {
     Engine(const Configuration& configuration, Device& device, ExecutionPlatform& platform,
            bool engineering_allowed, IndicatorGate* indicator = nullptr,
            AmplifierEnable* amplifier = nullptr, FilterSelector* filters = nullptr,
-           bool ordinary_qualified = false);
+           bool ordinary_supported = false);
     execution::SynthesisObservation synthesis_observation() const override {
         return synthesis_observation_;
     }
@@ -103,7 +103,7 @@ class Engine final : public execution::RfEngine {
     Device& device_;
     ExecutionPlatform& platform_;
     const bool engineering_allowed_;
-    const bool ordinary_qualified_;
+    const bool ordinary_supported_;
     IndicatorGate* indicator_;
     AmplifierEnable* amplifier_;
     FilterSelector* filters_;

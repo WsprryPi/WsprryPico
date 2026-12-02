@@ -42,6 +42,27 @@ struct MemoryBus : Bus {
 };
 } // namespace
 int main() {
+    // Keep the module powered while constructing a fresh driver at each Pico boot.
+    MemoryBus persistent;
+    for (auto hz : {25'000'000u, 27'000'000u}) {
+        for (unsigned load : {6u, 0u, 8u, 10u}) {
+            Configuration c{hz, load ? Reference::Crystal : Reference::ExternalXa,
+                            load ? std::optional(load) : std::nullopt, Output::Clk0, Output::Clk2, 2};
+            const auto expected = load == 6 ? 0x52 : load == 8 ? 0x92 : 0xd2;
+            const std::uint64_t tones[]{14'097'100'000'000'000ULL};
+            const auto tx = plan(c, tones, 0, 0.001L);
+            const auto feedback = plan_reference(c);
+            assert(tx.plan && feedback);
+            for (bool reference_only : {true, false}) {
+                Device rebooted(persistent);
+                persistent.written.clear();
+                assert(reference_only ? rebooted.configure_reference(c, *feedback, 100)
+                                      : rebooted.configure(c, *tx.plan, 100));
+                assert(std::find(persistent.written.begin(), persistent.written.end(), 183) != persistent.written.end());
+                assert(persistent.registers[183] == expected && persistent.registers[3] == 0xff);
+            }
+        }
+    }
     // AN619 Rev. 0.8: CLKx_IDRV[1:0] is 00/01/10/11 for 2/4/6/8 mA.
     // Exercise actual planning and bus writes for every supported TX output,
     // including R-divider, fractional MultiSynth and VHF integer paths.

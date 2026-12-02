@@ -15,7 +15,7 @@ assert value['physically_qualified'] is False
 assert value['runtime']['reference_measurement']['local_rate_ppb'] is None
 ordinary = json.loads(subprocess.check_output([sys.argv[1], '--qualified-samples'], text=True))
 validator.validate(ordinary)
-profile = schema['resource_descriptors']['si5351']['ordinary_profile']
+profile = schema['resource_descriptors']['si5351']['measurement_profile']
 assert ordinary['physically_qualified'] is profile['qualified']
 assert ordinary['runtime']['engineering_enabled'] is False
 if profile['qualified']:

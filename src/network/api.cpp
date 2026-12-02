@@ -709,7 +709,7 @@ HttpResponse BrowserApi::si5351() const {
         scheduler_.boot_configured() && boot &&
         (service_.config().capability_engine == "si5351" ||
          service_.config().capability_engine == "si5351-engineering") &&
-        hardware::si5351_ordinary_qualified(scheduler_.active_pins(), *boot, rf::sample_rate,
+        hardware::si5351_profile_matches(scheduler_.active_pins(), *boot, rf::sample_rate,
                                             scheduler_.active_filters());
     const auto qualification =
         qualified ? "{\"profile_id\":" + json::quote(hardware::si5351_support::id) +

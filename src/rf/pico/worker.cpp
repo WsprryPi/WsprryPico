@@ -138,7 +138,7 @@ WorkerEngine& start_worker(time::UtcDiscipline& clock, const hardware::PinPlan& 
         static si5351::Engine engine(
             settings->synthesis, device, platform, WSPRRY_PICO_SI5351_ENGINEERING, &indicator,
             amplifier, filters,
-            hardware::si5351_ordinary_qualified(pins, *settings, clock_get_hz(clk_sys),
+            hardware::si5351_ordinary_supported(pins, *settings, clock_get_hz(clk_sys),
                                                 filters ? filters->settings()
                                                         : hardware::FilterSettings{}));
         si_engine = &engine;

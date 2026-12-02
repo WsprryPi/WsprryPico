@@ -42,29 +42,39 @@ for (const qualification of [{}, {profile_id:'other'}, {profile_id:'qrp-labs-rev
   assert(!si.readback({...sample,physically_qualified:true,qualification},sample.target));
 }
 assert(!si.readback({...sample,execution_engine:'si5351'},sample.target));
-assert.match(si.executionDescription({physically_qualified:true,runtime:{engineering_enabled:false}}), /Qualified hardware profile; ordinary firmware/);
-assert.match(si.executionDescription({physically_qualified:true,runtime:{engineering_enabled:true}}), /Qualified hardware profile; engineering firmware/);
-assert.match(si.executionDescription({physically_qualified:false,runtime:{engineering_enabled:true}}), /unqualified hardware profile/);
-assert.match(si.executionDescription({physically_qualified:false,runtime:{engineering_enabled:false}}), /Match the qualified setup or use engineering firmware/);
+assert.match(si.executionDescription({execution_engine:'si5351',physically_qualified:false}), /Standard firmware/);
+assert.match(si.executionDescription({execution_engine:'si5351-engineering'}), /Engineering firmware/);
+assert.match(si.executionDescription({execution_engine:'si5351-inhibited'}), /inhibited/);
+assert.match(si.executionDescription({pending_restart:true}), /Restart required/);
 
 const control=globalThis.WsprryControl;
 const descriptor=structuredClone(control.descriptors.si5351);
-assert.equal(si.profileDescription({...descriptor.ordinary_profile,qualified:false}),'');
-const profileText=si.profileDescription({...descriptor.ordinary_profile,qualified:true});
+assert.equal(si.profileDescription({...descriptor.measurement_profile,qualified:false}),'');
+const profileText=si.profileDescription({...descriptor.measurement_profile,qualified:true});
 for(const term of ['QRP Labs Rev. 6','25 MHz TCXO into XA','SDA GP4 / SCL GP5','CLK0 at 2/4/6/8 mA','None or CLK2 to GP7','Independent RF gate: None wired','138 MHz']) assert(profileText.includes(term),term);
 const ordinary=JSON.parse(execFileSync(process.argv[2],['--qualified-samples'],{encoding:'utf8'}));
 assert(si.readback(ordinary,ordinary.target),'actual producer ordinary-profile readback');
-assert.equal(ordinary.physically_qualified,descriptor.ordinary_profile.qualified);
+assert.equal(ordinary.physically_qualified,descriptor.measurement_profile.qualified);
 assert.equal(ordinary.runtime.engineering_enabled,false);
+for (const hz of [25000000,27000000]) for (const load of [null,6,8,10]) {
+  const boot={...ordinary.boot_active,reference_hz:hz,reference_source:load===null?'external_xa':'crystal',crystal_load_pf:load};
+  const measured=hz===25000000 && load===null;
+  const current={...ordinary,boot_active:boot,physically_qualified:measured,qualification:measured?ordinary.qualification:null};
+  assert(si.readback(current,ordinary.target));
+  assert(!si.readback({...current,execution_engine:'pio-dma-gp2'},ordinary.target));
+}
+const superseded={...descriptor,execution_gate:'qualified_profile_or_engineering_build',ordinary_profile:descriptor.measurement_profile};
+delete superseded.measurement_profile;
+assert(!control.supported('si5351',superseded));
 if (ordinary.physically_qualified) {
   assert.equal(ordinary.execution_engine,'si5351');
   for(const change of [v=>v.qualification.profile_id='other',v=>v.qualification.system_clock_hz=132000000,v=>v.qualification.i2c_pair=0,v=>v.boot_active.drive_ma=12,v=>v.runtime.engineering_enabled=true]) {
     const bad=structuredClone(ordinary);change(bad);assert(!si.readback(bad,bad.target),'qualification mismatch refused');
   }
 } else assert.equal(ordinary.execution_engine,'si5351-inhibited');
-const sorted=Object.fromEntries(Object.entries(descriptor.ordinary_profile).sort(([a],[b])=>a.localeCompare(b)));
-assert(control.supported('si5351',{...descriptor,ordinary_profile:sorted}),'JSON object key order is not semantic');
+const sorted=Object.fromEntries(Object.entries(descriptor.measurement_profile).sort(([a],[b])=>a.localeCompare(b)));
+assert(control.supported('si5351',{...descriptor,measurement_profile:sorted}),'JSON object key order is not semantic');
 for(const profile of [{...sorted,extra:true},{...sorted,drive_ma:4},{...sorted,system_clock_hz:'138000000'},{...sorted,frequency_points_hz:[...sorted.frequency_points_hz].reverse()}])
-  assert(!control.supported('si5351',{...descriptor,ordinary_profile:profile}),'closed profile values and array order remain exact');
+  assert(!control.supported('si5351',{...descriptor,measurement_profile:profile}),'closed profile values and array order remain exact');
 
 for(const family of [{...descriptor.vhf_pll_family,extra:true},{...descriptor.vhf_pll_family,denominator_span_maximum:4096},{...descriptor.vhf_pll_family,common_p1:false}]) assert(!control.supported('si5351',{...descriptor,vhf_pll_family:family}),'VHF family limits remain exact');

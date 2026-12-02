@@ -73,6 +73,9 @@ struct Settings {
     bool allow_unqualified_frequency = true;
     bool engineering = false;
     std::int32_t correction_ppb = 0;
+    unsigned reference_hz = 25'000'000;
+    std::optional<unsigned> load;
+    bool schedule = false;
 };
 struct Fixture {
     Flash flash;
@@ -97,20 +100,26 @@ struct Fixture {
         selected.pins.rf.reset();
         selected.pins.i2c_pair = 1;
         selected.si5351.emplace();
-        selected.si5351->synthesis = {settings.engineering ? 27'000'000u : 25'000'000u,
-                                     rf::si5351::Reference::ExternalXa, {},
+        selected.si5351->synthesis = {settings.reference_hz,
+                                     settings.load ? rf::si5351::Reference::Crystal : rf::si5351::Reference::ExternalXa, settings.load,
                                      rf::si5351::Output::Clk0, {}, drive};
+        if (settings.engineering) selected.pins.i2c_pair = 2;
         selected.si5351->manual_correction_ppb = settings.correction_ppb;
-        selected.enabled = false;
-        selected.callsign.clear();
-        selected.locator.clear();
+        selected.enabled = settings.schedule;
+        if (settings.schedule) {
+            selected.wspr_dial_frequency_hz = 14'095'600;
+        } else {
+            selected.callsign.clear();
+            selected.locator.clear();
+        }
         selected.allow_unqualified_frequency = settings.allow_unqualified_frequency;
         REQUIRE(store.save(selected));
-        return selected;
+        REQUIRE(store.load());
+        return *store.config();
     }
     explicit Fixture(unsigned drive, Settings settings = {})
         : config(initialize(drive, settings)),
-          ordinary_profile(hardware::si5351_ordinary_qualified(
+          ordinary_profile(hardware::si5351_ordinary_supported(
               config.pins, *config.si5351, rf::sample_rate, store.filters())),
           raw(config.si5351->synthesis, device, platform, settings.engineering, nullptr, nullptr,
               nullptr, ordinary_profile),
@@ -177,6 +186,44 @@ inline std::uint64_t launch(const network::HttpResponse& response) {
 }
 inline std::vector<std::string> exercise() {
     std::vector<std::string> documents;
+    // A valid 27 MHz crystal record already existed in the previous storage format.
+    // Exercise the first scheduled slot after boot with and without the boot STOP guard.
+    for (bool suspended : {false, true}) {
+        Fixture f(4, {.reference_hz=27'000'000, .load=8, .schedule=true});
+        f.clock.now = 116'000'000'000;
+        if (suspended) REQUIRE(f.scheduler.command("STOP").find("\"ok\":true") != std::string::npos);
+        const auto before = f.bus.operations;
+        f.scheduler.poll();
+        if (suspended) {
+            REQUIRE(f.bus.operations == before && !f.service.activity().owned);
+            REQUIRE(f.store.watermark() == 0);
+        } else {
+            REQUIRE(f.service.status().state == execution::State::Armed);
+            REQUIRE(f.bus.registers[183] == 0x92 && f.bus.registers[3] == 0xff);
+            REQUIRE(f.store.watermark() != 0);
+        }
+    }
+    for (auto hz : {25'000'000u, 27'000'000u}) {
+        for (auto load : {6u, 0u, 8u, 10u}) {
+            const auto cap = load ? std::optional(load) : std::nullopt;
+            Fixture f(4, {.reference_hz=hz, .load=cap});
+            standalone::Store restored(f.flash);
+            REQUIRE(restored.load() && restored.config()->si5351 == f.config.si5351);
+            const auto resource = f.send("GET", "/api/control/v1/si5351").body_text();
+            const auto v = execution::json::parse(resource);
+            const bool measured = hz == 25'000'000 && !load;
+            REQUIRE(v && v->get("execution_engine")->string() == "si5351");
+            REQUIRE(v->get("physically_qualified")->raw == (measured ? "true" : "false"));
+            const auto review = f.send("POST", "/api/control/v1/test-tone/review", f.body(false,4));
+            REQUIRE(review.status == 200 && review.body_text().find("\"admission\":\"ready\"") != std::string::npos);
+            const auto start = f.send("POST", "/api/control/v1/test-tone/start", f.body(true,4), f.api.revision());
+            REQUIRE(start.status == 202 && job_field(start,"phase") == "accepted");
+            REQUIRE((start.body_text().find("\"profile_id\":null") == std::string::npos) == measured);
+            documents.push_back(review.body_text());
+            documents.push_back(start.body_text());
+            REQUIRE(f.bus.registers[183] == (load == 6 ? 0x52 : load == 8 ? 0x92 : 0xd2));
+        }
+    }
     for (const unsigned drive : {2u, 4u, 6u, 8u}) {
         Fixture f(drive);
         const auto bytes = f.flash.bytes;
@@ -215,6 +262,9 @@ inline std::vector<std::string> exercise() {
                     .status == 202);
         auto changed = *f.store.config();
         changed.si5351->synthesis.drive_ma = drive == 2 ? 4 : 2;
+        changed.si5351->synthesis.reference = rf::si5351::Reference::Crystal;
+        changed.si5351->synthesis.reference_hz = 27'000'000;
+        changed.si5351->synthesis.crystal_load_pf = 6;
         const auto update =
             "{\"contract\":\"Wsprry-Control/1\",\"schema\":\"config-update\",\"target\":" +
             f.target() +
@@ -225,6 +275,9 @@ inline std::vector<std::string> exercise() {
         if (saved.status != 200)
             std::cerr << saved.status << " " << saved.body_text() << "\n";
         REQUIRE(saved.status == 200);
+        const auto retained = f.status().body_text();
+        REQUIRE(retained.find("\"reference_source\":\"external_xa\"") != std::string::npos);
+        REQUIRE(retained.find("\"reference_hz\":25000000") != std::string::npos);
         REQUIRE(f.store.config()->callsign.empty() && f.store.config()->locator.empty());
         REQUIRE(!f.store.config()->enabled && f.scheduler.reboot_required());
         REQUIRE(f.scheduler.active_si5351()->synthesis.drive_ma == drive);

@@ -338,6 +338,12 @@ void exact_carrier_exclusions() {
     check_refused(ordinary, qualified_carrier_hz - 1);
     check_refused(ordinary, qualified_carrier_hz + 1);
     check_refused(engineering, qualified_carrier_hz);
+    synthesis_tone_test::Fixture crystal(8, {.allow_unqualified_frequency=false,
+                                             .reference_hz=25'000'000, .load=8});
+    synthesis_tone_test::Fixture oscillator(8, {.allow_unqualified_frequency=false,
+                                                .reference_hz=27'000'000});
+    check_refused(crystal, qualified_carrier_hz);
+    check_refused(oscillator, qualified_carrier_hz);
     ordinary_load_refuses(ordinary, false);
 
     Fixture direct;

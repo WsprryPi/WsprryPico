@@ -208,8 +208,18 @@ root.WsprryControl=api;if(typeof module!=='undefined'&&module.exports)module.exp
     catalog = common + '#include <array>\n#include <string_view>\nnamespace wsprrypico::network {\n'
     catalog += f'inline constexpr std::array<std::string_view, {len(resources)}> public_read_resources = {{\n'
     catalog += ''.join(f'    {json.dumps(name)},\n' for name in resources) + '};\n}\n'
-    q = descriptors['si5351']['ordinary_profile']
-    advertised_profile = spec['$defs']['capabilities']['properties']['si5351']['properties']['ordinary_profile']['const']
+    ordinary = descriptors['si5351']['ordinary_profile']
+    q = descriptors['si5351']['measurement_profile']
+    capabilities = spec['$defs']['capabilities']['properties']['si5351']['properties']
+    if ordinary != capabilities['ordinary_profile']['const'] or any(
+            ordinary[key] != q[key] for key in ('system_clock_hz', 'i2c_pair', 'address', 'drive_ma',
+            'transmit_output', 'loopback_output', 'loopback_input_gp', 'allow_none', 'rf_gate_gp')):
+        raise ValueError('Ordinary Si5351 allocation and measured wiring disagree')
+    if ordinary['reference_load_pf'] != {'external_xa': [None], 'crystal': [6, 8, 10]}:
+        raise ValueError('Unsupported Si5351 reference wiring')
+    if ordinary['reference_hz'] != [25000000, 27000000]:
+        raise ValueError('Unsupported Si5351 reference frequencies')
+    advertised_profile = spec['$defs']['capabilities']['properties']['si5351']['properties']['measurement_profile']['const']
     expected_qualification = {'type': 'boolean'} if q['qualified'] else {'const': False}
     if (type(q['qualified']) is not bool or advertised_profile != q or
             spec['$defs']['si5351']['properties']['physically_qualified'] != expected_qualification):
@@ -229,6 +239,8 @@ root.WsprryControl=api;if(typeof module!=='undefined'&&module.exports)module.exp
         profile += f'inline constexpr unsigned {name} = {q[name]};\n'
     if q['drive_ma'] != [2, 4, 6, 8]:
         raise ValueError('Invalid Si5351 execution drive set')
+    for key, values in [('frequencies', ordinary['reference_hz']), ('loads', ordinary['reference_load_pf']['crystal'])]:
+        profile += f'inline constexpr std::array<unsigned, {len(values)}> {key}{{{", ".join(map(str, values))}}};\n'
     profile += 'inline constexpr std::array<unsigned, 4> drive_ma{2, 4, 6, 8};\n'
     profile += 'inline bool supports_drive(unsigned value) { return std::find(drive_ma.begin(), drive_ma.end(), value) != drive_ma.end(); }\n'
     profile += '}\n'

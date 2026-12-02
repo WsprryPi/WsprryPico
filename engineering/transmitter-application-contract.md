@@ -18,7 +18,7 @@ Individual jobs fit the member's advertised limits even when recurrence has no e
 
 ## Hardware and RF authority
 
-Pico direct GPIO uses PIO/DMA. Its build-selected clock and numerical limits are defined by [clock support](development/clock-support.md). Si5351 has separate settings and a qualified ordinary profile, with other profiles limited to engineering builds. See the [Si5351 evidence and limits](development/si5351.md). GPIO assignments use device-specific numbering and exclusive roles under the [pin contract](pin-assignment-contract.md).
+Pico direct GPIO uses PIO/DMA. Its build-selected clock and numerical limits are defined by [clock support](development/clock-support.md). Si5351 standard firmware supports 25 and 27 MHz references with either external XA wiring or a passive crystal on the ordinary allocation. See the [Si5351 evidence and limits](development/si5351.md). GPIO assignments use device-specific numbering and exclusive roles under the [pin contract](pin-assignment-contract.md).
 
 Pico supports manual RF correction, GPIO drive, optional amplifier enable and [timing](development/amplifier-enable.md), and [LPF/band selection](development/lpf-band-selector.md). WSPR reported dBm is message content; it is independent of pad drive and does not measure antenna power. UTC discipline and RF correction remain separate. A controller's clock estimate does not calibrate its member.
 

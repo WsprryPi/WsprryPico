@@ -15,9 +15,9 @@ std::uint64_t add(std::uint64_t left, std::uint64_t right) {
 } // namespace
 Engine::Engine(const Configuration& configuration, Device& device, ExecutionPlatform& platform,
                bool engineering_allowed, IndicatorGate* indicator, AmplifierEnable* amplifier,
-               FilterSelector* filters, bool ordinary_qualified)
+               FilterSelector* filters, bool ordinary_supported)
     : configuration_(configuration), device_(device), platform_(platform),
-      engineering_allowed_(engineering_allowed), ordinary_qualified_(ordinary_qualified),
+      engineering_allowed_(engineering_allowed), ordinary_supported_(ordinary_supported),
       indicator_(indicator), amplifier_(amplifier), filters_(filters) {}
 std::uint64_t Engine::amplifier_lead_ns() const {
     return amplifier_ && amplifier_->enabled() ? amplifier_->timing().lead_ns() : 0;
@@ -54,9 +54,9 @@ bool Engine::set_frequency_correction_ppb(std::int32_t value) {
     return true;
 }
 execution::PrepareResult Engine::prepare(const execution::Job& job) {
-    if (!(engineering_allowed_ || ordinary_qualified_) || inhibited_ || background_suspended_ ||
+    if (!(engineering_allowed_ || ordinary_supported_) || inhibited_ || background_suspended_ ||
         state_ != execution::EngineState::Idle) {
-        failure_ = !(engineering_allowed_ || ordinary_qualified_) ? "si5351_engineering_gate"
+        failure_ = !(engineering_allowed_ || ordinary_supported_) ? "si5351_engineering_gate"
                                                                   : "si5351_not_idle";
         return {};
     }
@@ -367,7 +367,7 @@ execution::EngineReport Engine::poll(std::uint64_t) {
         // A prepared job still reports Idle until ARM. Keep its primed
         // register state and capture pause intact throughout that interval.
         platform_.service_reference(initialized_ && !plan_ &&
-                                    (engineering_allowed_ || ordinary_qualified_) && !inhibited_ &&
+                                    (engineering_allowed_ || ordinary_supported_) && !inhibited_ &&
                                     !background_suspended_);
         return report();
     }

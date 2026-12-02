@@ -257,7 +257,7 @@ TestTone::Result TestTone::start(const TestToneAuthority& authority, std::string
     record.execution_engine = service_.config().capability_engine;
     if (proposal.engine == hardware::PinPlan::Engine::I2c) {
         record.synthesis_configuration = scheduler_.active_si5351()->synthesis;
-        record.matched_profile = hardware::si5351_ordinary_qualified(
+        record.matched_profile = hardware::si5351_profile_matches(
             scheduler_.active_pins(), *scheduler_.active_si5351(), rf::sample_rate,
             scheduler_.active_filters());
     }

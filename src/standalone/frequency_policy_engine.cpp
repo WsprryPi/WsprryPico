@@ -1,6 +1,7 @@
 #include "standalone/frequency_policy_engine.hpp"
 
 #include "application/frequency_policy.hpp"
+#include "hardware/si5351_qualification_profile.hpp"
 #include "rf/calibration.hpp"
 #include "runtime/json.hpp"
 
@@ -15,7 +16,9 @@ constexpr std::uint64_t qualified_test_tone_nhz = 144'490'500'000'000'000;
 
 bool FrequencyPolicyEngine::qualified_test_tone_carrier(std::uint64_t requested_nhz) const {
     return boot_ordinary_si5351_ && boot_engine_ == hardware::PinPlan::Engine::I2c &&
-           boot_si5351_ && requested_nhz == qualified_test_tone_nhz;
+           boot_si5351_ && boot_si5351_->synthesis.reference == rf::si5351::Reference::ExternalXa &&
+           boot_si5351_->synthesis.reference_hz == hardware::si5351_support::reference_hz &&
+           requested_nhz == qualified_test_tone_nhz;
 }
 
 const char* FrequencyPolicyEngine::frequency_refusal(std::uint64_t frequency,

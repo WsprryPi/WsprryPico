@@ -32,7 +32,11 @@ std::string synthesis_identity(const std::optional<rf::si5351::Configuration>& c
     return ",\"execution_engine\":" + quote(execution) + ",\"transmit_output\":" +
            (synthesis ? std::to_string(static_cast<unsigned>(configuration->transmit)) : "null") +
            ",\"reference_hz\":" +
-           (synthesis ? std::to_string(configuration->reference_hz) : "null");
+           (synthesis ? std::to_string(configuration->reference_hz) : "null") +
+           ",\"reference_source\":" + (synthesis ? quote(configuration->reference == rf::si5351::Reference::Crystal
+               ? "crystal" : "external_xa") : "null") +
+           ",\"crystal_load_pf\":" + (synthesis && configuration->crystal_load_pf
+               ? std::to_string(*configuration->crystal_load_pf) : "null");
 }
 bool integer(execution::json::Value value, std::uint64_t& out) {
     if (value.raw.empty() || value.raw.size() > 20)
@@ -170,8 +174,10 @@ HttpResponse BrowserApi::test_tone_resource(const HttpRequest& request,
             ? (saved_config->si5351 ? std::to_string(saved_config->si5351->synthesis.drive_ma)
                                     : "null")
             : std::to_string(saved_config->gpio_drive_ma);
-    const bool matched_profile = synthesis && boot_si &&
-                                 hardware::si5351_ordinary_qualified(
+    const bool active_engine = service_.config().capability_engine == "si5351" ||
+                               service_.config().capability_engine == "si5351-engineering";
+    const bool matched_profile = synthesis && boot_si && active_engine &&
+                                 hardware::si5351_profile_matches(
                                      pins, *boot_si, rf::sample_rate, scheduler_.active_filters());
     const std::optional<rf::si5351::Configuration> boot_synthesis =
         synthesis && boot_si ? std::optional(boot_si->synthesis) : std::nullopt;
