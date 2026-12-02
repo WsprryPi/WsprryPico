@@ -74,7 +74,7 @@ struct Settings {
     bool engineering = false;
     std::int32_t correction_ppb = 0;
     unsigned reference_hz = 25'000'000;
-    std::optional<unsigned> load;
+    std::optional<unsigned> load = std::nullopt;
     bool schedule = false;
 };
 struct Fixture {
