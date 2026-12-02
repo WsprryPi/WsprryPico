@@ -32,10 +32,12 @@ class HelpLinks(unittest.TestCase):
                     self.assertIn('stroke="currentColor"', link)
                     self.assertNotRegex(link, r'<(?:img|script|use)\b')
                     self.assertRegex(link, r'aria-label="Help: [^"]+"')
-            for summary in re.findall(r'<summary[^>]*>.*?</summary>', text, re.S):
-                self.assertIn('documentation-help', summary, (page, summary))
-            for section in re.findall(r'<section\b[^>]*>.*?</section>', text, re.S):
-                self.assertIn('documentation-help', section, (page, section[:80]))
+            # AP setup pages hide online help, including inside disclosures.
+            if page.parent.name == "web":
+                for summary in re.findall(r'<summary[^>]*>.*?</summary>', text, re.S):
+                    self.assertIn('documentation-help', summary, (page, summary))
+                for section in re.findall(r'<section\b[^>]*>.*?</section>', text, re.S):
+                    self.assertIn('documentation-help', section, (page, section[:80]))
             if page.parent.name == 'bootstrap_web' and 'documentation-help' in text:
                 self.assertRegex(text, r'<div class="help-heading"><h1[^>]*>.*?</h1><a class="documentation-help"')
 
