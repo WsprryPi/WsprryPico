@@ -223,7 +223,7 @@
     },
     "stack_guard_image_tests": {
       "kind": "unittest",
-      "count": 6,
+      "count": 8,
       "entrypoint": "tests/stack_guard_image_tests.py"
     },
     "standalone_console_tests": {
@@ -253,7 +253,7 @@
     },
     "usb_installer_tests": {
       "kind": "unittest",
-      "count": 186,
+      "count": 191,
       "entrypoint": "tests/usb_installer_tests.py"
     },
     "usb_tool_download_tests": {
