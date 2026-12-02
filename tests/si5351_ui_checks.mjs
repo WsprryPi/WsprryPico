@@ -7,7 +7,10 @@ export async function checkSi5351({evaluate,section,click,idle,capture}) {
   assert.equal(await evaluate(`document.getElementById('si5351-settings').hidden`),false);
   assert.equal(await evaluate(`document.getElementById('si5351-settings').nextElementSibling.id`),'gps-settings','I2C setup precedes GPS');
   assert.equal(await evaluate(`document.querySelector('[name="rf_engine"] option[value="i2c"]').textContent`),'Si5351');
-  assert.equal(await evaluate(`document.querySelectorAll('#si5351-settings p:not([data-si-status])').length`),0,'I2C explanations live in the manual');
+  const guidance = await evaluate(`Array.from(document.querySelectorAll('#si5351-settings p:not([data-si-status])'), p => p.textContent)`);
+  assert.equal(guidance.length,2,'compact setup shows the supported references and tested example');
+  assert.match(guidance[0],/25 or 27 MHz external clock into XA or a passive crystal across XA\/XB/);
+  assert.match(guidance[1],/Tested example: QRP Labs Rev\. 6 with a 25 MHz TCXO into XA/);
 
   assert.equal(await evaluate(`document.getElementById('gpio-drive-form').hidden && document.getElementById('rf-calibration-form').hidden`),true);
   assert.equal(await evaluate('siWrites.length'),0);
