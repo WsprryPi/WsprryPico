@@ -404,8 +404,9 @@ bool Sender::acknowledge(std::string_view data) {
     if (raw_sequence.empty())
         return false;
     std::uint64_t sequence = 0;
-    const auto parsed = std::from_chars(raw_sequence.data(), raw_sequence.data() + raw_sequence.size(), sequence);
-    if (parsed.ec != std::errc{} || parsed.ptr != raw_sequence.end() || !sequence || !input.starts_with("["))
+    const auto end = raw_sequence.data() + raw_sequence.size();
+    const auto parsed = std::from_chars(raw_sequence.data(), end, sequence);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || !sequence || !input.starts_with("["))
         return false;
     input.remove_prefix(1);
     const auto type = token(input, "\",");

@@ -63,8 +63,9 @@ bool ipv4(std::string_view input, std::array<std::uint8_t, 4>& result) {
         if (octet.empty() || octet.size() > 3 || (octet.size() > 1 && octet.front() == '0'))
             return false;
         unsigned part = 0;
-        const auto parsed = std::from_chars(octet.data(), octet.data() + octet.size(), part);
-        if (parsed.ec != std::errc{} || parsed.ptr != octet.end() || part > 255)
+        const auto end = octet.data() + octet.size();
+        const auto parsed = std::from_chars(octet.data(), end, part);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || part > 255)
             return false;
         result[i] = static_cast<std::uint8_t>(part);
         if (dot != input.npos)
