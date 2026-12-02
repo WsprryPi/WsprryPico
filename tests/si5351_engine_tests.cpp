@@ -242,6 +242,8 @@ void reported_register_frequency() {
             assert(f.engine.set_frequency_correction_ppb(correction));
             const auto result = f.engine.prepare(value);
             assert(result.accepted);
+            assert(result.correction.backend == execution::CorrectionBackend::Si5351);
+            assert(result.correction.effective_ppb == correction);
             // Decode what the production Device actually wrote, independently
             // of the planner's cached achieved_hz and nHz conversion.
             const auto& registers = f.bus.registers;

@@ -434,7 +434,9 @@ void correction_test() {
     rf::StreamEngine engine(sink);
     CHECK(!engine.set_frequency_correction_ppb(100001));
     CHECK(engine.set_frequency_correction_ppb(2222));
-    CHECK(engine.prepare(job).accepted);
+    const auto prepared = engine.prepare(job);
+    CHECK(prepared.accepted && prepared.correction.backend == execution::CorrectionBackend::Direct);
+    CHECK(prepared.correction.effective_ppb == 2222);
     CHECK(!engine.set_frequency_correction_ppb(0));
     CHECK(engine.begin(job, 100));
     CHECK(!engine.set_frequency_correction_ppb(0));

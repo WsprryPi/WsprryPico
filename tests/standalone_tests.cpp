@@ -6,6 +6,9 @@
 #include "standalone/scheduler.hpp"
 #include "standalone/execution_profile.hpp"
 #include "time/mapping.hpp"
+#include "time/ntp_client.hpp"
+#include "time/controller_time.hpp"
+#include "time/utc_discipline.hpp"
 #include "time/server_lookup.hpp"
 #include "time/sntp.hpp"
 #include "rf/inhibited_rf_engine.hpp"
@@ -1272,11 +1275,54 @@ void history_run(std::string_view pi, std::string call, std::string grid, char b
     config.callsign = call;
     config.locator = grid;
     config.schedules = {{240, 0}, {240, 120}};
+    const bool synth = boot == 'c' || boot == 'd';
+    config.gps.emplace();
+    config.gps->enabled = config.gps->pairing_qualified = true;
+    config.gps->automatic_rf_calibration = boot == 'a';
+    config.manual_correction_ppb = 1000;
+    if (synth) {
+        config.pins.engine = hardware::PinPlan::Engine::I2c;
+        config.pins.rf.reset();
+        config.pins.i2c_pair = 1;
+        config.si5351.emplace();
+        config.si5351->synthesis = {25'000'000, rf::si5351::Reference::ExternalXa, {},
+                                    rf::si5351::Output::Clk0, rf::si5351::Output::Clk2, 2};
+        config.si5351->loopback_input = 7;
+        config.si5351->manual_correction_ppb = -500;
+        config.si5351->automatic_calibration = boot == 'd';
+    }
     CHECK(store.load() && store.save(config));
     Clock clock;
     constexpr auto second = 1'000'000'000ULL;
     clock.advance(236 * second);
+    if (boot == 'b' || boot == 'c') {
+        std::uint64_t raw = 176 * second;
+        const auto now = [](void* p) { return *static_cast<std::uint64_t*>(p); };
+        time::UtcDiscipline utc(now, &raw);
+        time::ControllerTimeArbiter arbiter(utc, now, &raw, "receipt-test");
+        time::NtpClient client(arbiter);
+        CHECK(client.reference_clock(true, raw));
+        for (unsigned sample = 1; sample <= 60; ++sample) {
+            raw += second;
+            CHECK(client.reference_observation({raw, time::sntp_min_utc_ns + raw, 150000,
+                                               sample, microchrony::Leap::Normal}, raw));
+        }
+        CHECK(arbiter.status().source == time::ActiveTimeSource::Gps);
+        clock.value = utc.snapshot();
+    }
     struct SelectorFixture : Engine {
+        execution::CorrectionBackend backend{};
+        std::int32_t ppb{};
+        bool set_frequency_correction_ppb(std::int32_t value) override {
+            ppb = value;
+            return true;
+        }
+        execution::PrepareResult prepare(const execution::Job& job) override {
+            auto prepared = Engine::prepare(job);
+            if (backend != execution::CorrectionBackend::Unknown)
+                prepared.correction = {ppb, 0, backend};
+            return prepared;
+        }
         std::uint16_t first_selector = execution::selector_unknown;
         execution::EngineReport poll(std::uint64_t now) override {
             auto report = Engine::poll(now);
@@ -1294,7 +1340,12 @@ void history_run(std::string_view pi, std::string call, std::string grid, char b
         std::string new_boot_id() override { return std::string(32, token); }
         char token;
     } identity(boot);
-    execution::JobService service(clock, engine, identity);
+    if (boot != 'e') engine.backend = synth ? execution::CorrectionBackend::Si5351
+                                            : execution::CorrectionBackend::Direct;
+    standalone::FrequencyPolicyEngine policy(engine, store, 100000 * second, 160000000 * second);
+    const time::gps::Calibration learned{synth ? -20000 : 20000, 1000, 30*second, 20*second, 1};
+    policy.gps_calibration(learned, 35*second, true, false);
+    execution::JobService service(clock, policy, identity);
     service.completion_observer(+[](const execution::Job& job, std::uint64_t occurrence,
                                     std::uint64_t slot, std::optional<std::uint64_t> started,
                                     std::uint64_t end, std::uint16_t selector, void* ctx) {
@@ -1304,6 +1355,8 @@ void history_run(std::string_view pi, std::string call, std::string grid, char b
     scheduler.poll();
     if (count == 1) {
         // The accepted frame must survive a station edit before its terminal callback.
+        config.manual_correction_ppb = -300;
+        if (synth) config.si5351->manual_correction_ppb = 700;
         config.callsign = "K1ABC";
         CHECK(store.save(config));
     }
@@ -1330,8 +1383,14 @@ void history_run(std::string_view pi, std::string call, std::string grid, char b
             break;
         std::cout << packet << std::endl;
         CHECK(std::getline(std::cin, ack));
-        if (ack != "drop")
+        if (ack != "drop") {
             CHECK(sender.acknowledge(ack));
+        } else if (boot == 'a') {
+            config.gps->automatic_rf_calibration = false;
+            config.manual_correction_ppb = -910;
+            CHECK(store.save(config));
+            policy.gps_calibration({}, now, false, false);
+        }
     }
     CHECK(sender.count() == 0);
     packet.clear();

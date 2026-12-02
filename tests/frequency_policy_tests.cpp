@@ -21,7 +21,7 @@ struct SpyEngine : execution::RfEngine {
     std::vector<execution::FrequencyAdjustment> adjustments;
     execution::PrepareResult prepare(const execution::Job&) override {
         ++preparations;
-        return {accept, adjustments};
+        return {accept, adjustments, {correction, 0, execution::CorrectionBackend::Direct}};
     }
     bool set_frequency_correction_ppb(std::int32_t ppb) override {
         if (!correction_allowed && ppb != 0) return false;
@@ -239,6 +239,13 @@ void gps_correction_freeze() {
     f.engine.gps_calibration(learned,36*hz,true,false);
     job.allow_frequency_adjustment=false;
     REQUIRE(!f.engine.prepare(job).accepted);
+    job.allow_frequency_adjustment=true;
+    config.gps->automatic_rf_calibration=false;
+    config.manual_correction_ppb=-19500;
+    REQUIRE(f.store.save(config));
+    const auto same_value = f.engine.prepare(job);
+    REQUIRE(same_value.accepted && same_value.correction.source == execution::CorrectionSource::Manual);
+    REQUIRE(same_value.correction.effective_ppb == -19500 && same_value.correction.manual_ppb == -19500);
 }
 void gps_frozen_input_survives_unobserved_generation(bool emit_fixture = false) {
     Fixture f;

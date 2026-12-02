@@ -2,6 +2,7 @@
 #pragma once
 
 #include "history/boot_journal.hpp"
+#include "rf/applied_correction.hpp"
 
 #include <string_view>
 
@@ -13,7 +14,9 @@ using Mac = bool (*)(const Digest&, std::string_view, std::string_view, Digest&)
 enum class Mode : std::uint8_t { Wspr, Qrss, Fskcw, Dfcw };
 
 struct Completion {
-    Id job{};
+    // WSPR job identity is verified against planned before enqueue and is
+    // recoverable from that slot. Only keyed modes need the explicit job ID.
+    union { execution::AppliedCorrection correction{}; Id keyed_job; };
     std::uint64_t occurrence{}, planned{}, actual{}, terminal{};
     union { std::uint64_t payload; std::uint64_t duration; };
     std::int64_t placement{};
@@ -35,7 +38,7 @@ class Sender {
     void scope(const BootRecord* record);
     void capture(const execution::Job&, std::uint64_t occurrence, std::uint64_t planned,
                  std::optional<std::uint64_t> started, std::uint64_t terminal, std::uint16_t selector);
-    void complete(const Completion&);
+    void complete(const Completion&, const Id& job);
     void lost_capture();
     void unknown_coverage() { if (scope_) note_loss(Loss::Evidence, 0); }
     using Send = void (*)(void*, std::string_view);
@@ -44,6 +47,7 @@ class Sender {
     std::size_t count() const { return count_; }
 
   private:
+    friend struct SenderBoundaryFixture;
     struct Retry { std::uint64_t due = 0; std::uint8_t attempts = 0; };
     struct Pending {
         Completion completion{};

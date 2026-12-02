@@ -162,6 +162,7 @@ execution::PrepareResult StreamEngine::prepare(const execution::Job& job) {
     failure_ = "";
     job_ = execution::job_digest(job);
     plan_ = std::move(*candidate);
+    result.correction = {correction_ppb_, 0, execution::CorrectionBackend::Direct};
     waveform_.reset(plan_);
     valid_[0] = waveform_.render(buffers_[0]);
     valid_[1] = waveform_.render(buffers_[1]);

@@ -176,6 +176,13 @@ execution::PrepareResult FrequencyPolicyEngine::prepare_job(const execution::Job
         if (frequency_refusal(adjustment.realized_frequency_nhz, qualified_adjustment))
             return {};
     }
+    const auto expected_backend = boot_engine_ == hardware::PinPlan::Engine::Direct
+        ? execution::CorrectionBackend::Direct : execution::CorrectionBackend::Si5351;
+    if (prepared.correction.backend == expected_backend && prepared.correction.effective_ppb == selected.ppb) {
+        prepared.correction.source = selected.automatic ? execution::CorrectionSource::Pps
+                                                       : execution::CorrectionSource::Manual;
+        prepared.correction.manual_ppb = selected.manual_ppb;
+    }
     frozen_ = selected;
     prepared_job_id_ = job.job_id;
     return prepared;

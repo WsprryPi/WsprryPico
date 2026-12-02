@@ -452,6 +452,7 @@ Response JobService::dispatch(Request& request, LoadPurpose purpose) {
             else
                 observed_frequencies_truncated_ = true;
         }
+        accepted.applied_correction = preparation.correction;
         job_ = std::move(accepted);
         job_digest_ = accepted_digest;
         // Different jobs often have the same complete adjustment sequence.

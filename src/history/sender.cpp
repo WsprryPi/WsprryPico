@@ -3,6 +3,7 @@
 
 #include "runtime/sha256.hpp"
 #include "rf/job_service.hpp"
+#include "rf/calibration.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -48,6 +49,50 @@ std::string_view token(std::string_view& input, std::string_view separator) {
     const auto value = input.substr(0, end);
     input.remove_prefix(end + separator.size());
     return value;
+}
+
+bool valid_correction(const execution::AppliedCorrection& value) {
+    using execution::CorrectionBackend;
+    using execution::CorrectionSource;
+    const auto in_range = [](std::int32_t ppb) {
+        return ppb >= -rf::correction_limit_ppb && ppb <= rf::correction_limit_ppb;
+    };
+    if (value.backend == CorrectionBackend::Unknown)
+        return value == execution::AppliedCorrection{};
+    if (value.backend != CorrectionBackend::Direct && value.backend != CorrectionBackend::Si5351)
+        return false;
+    if (!in_range(value.effective_ppb)) return false;
+    switch (value.source) {
+    case CorrectionSource::Unknown: return value.manual_ppb == 0;
+    case CorrectionSource::Manual: return value.manual_ppb == value.effective_ppb;
+    case CorrectionSource::Pps: return in_range(value.manual_ppb);
+    }
+    return false;
+}
+
+template <typename Packet>
+bool append_correction(Packet& packet, const execution::AppliedCorrection& value) {
+    using execution::CorrectionBackend;
+    using execution::CorrectionSource;
+    if (value.backend == CorrectionBackend::Unknown)
+        return quoted(packet, "u");
+    const bool direct = value.backend == CorrectionBackend::Direct;
+    char wire[11];
+    switch (value.source) {
+    case CorrectionSource::Manual: wire[0] = direct ? 'm' : 'M'; break;
+    case CorrectionSource::Pps: wire[0] = direct ? 'p' : 'P'; break;
+    case CorrectionSource::Unknown: wire[0] = direct ? 'e' : 'E'; break;
+    }
+    const auto word = [](char* out, std::int32_t ppb) {
+        auto biased = static_cast<unsigned>(ppb + rf::correction_limit_ppb);
+        for (unsigned i = 5; i; --i, biased >>= 4)
+            out[i - 1] = hex_chars[biased & 15];
+    };
+    word(wire + 1, value.effective_ppb);
+    if (value.source != CorrectionSource::Pps)
+        return quoted(packet, {wire, 6});
+    word(wire + 6, value.manual_ppb);
+    return quoted(packet, {wire, sizeof(wire)});
 }
 
 bool equal_bytes(std::string_view first, std::string_view second) {
@@ -173,6 +218,7 @@ void Sender::capture(const execution::Job& job, std::uint64_t occurrence, std::u
             lost_capture();
             return;
         }
+        completion.correction = job.applied_correction;
         completion.mode = Mode::Wspr;
         completion.payload = frame.payload;
         completion.call = frame.call;
@@ -186,14 +232,15 @@ void Sender::capture(const execution::Job& job, std::uint64_t occurrence, std::u
     else if (job.mode == "fskcw") completion.mode = Mode::Fskcw;
     else if (job.mode == "dfcw") completion.mode = Mode::Dfcw;
     else return;
-    if (!parse_hex(job.job_id, completion.job)) {
+    Id identity{};
+    if (!parse_hex(job.job_id, identity)) {
         lost_capture();
         return;
     }
-    complete(completion);
+    complete(completion, identity);
 }
 
-void Sender::complete(const Completion& input) {
+void Sender::complete(const Completion& input, const Id& identity) {
     const auto sequence = next_completion();
     if (!sequence)
         return;
@@ -207,14 +254,16 @@ void Sender::complete(const Completion& input) {
         std::fill_n(job.begin(), 8, 0xee);
         for (unsigned i = 0; i < 8; ++i)
             job[15 - i] = static_cast<std::uint8_t>(input.planned >> (8 * i));
-        if (!execution::valid_frame_selector(input.selector) || job != input.job || input.payload >> 50 || !input.frame_index ||
+        if (!valid_correction(input.correction) || !execution::valid_frame_selector(input.selector) || job != identity || input.payload >> 50 || !input.frame_index ||
             input.frame_index > input.frame_count || input.frame_count > 2 ||
             input.type < 1 || input.type > 3 || !input.call[0] || !input.grid[0] || !input.dial) {
             note_loss(Loss::Evidence, sequence);
             return;
         }
     }
-    records_[(sequence - 1) % capacity] = {input, sequence, 0, 0};
+    auto& slot = records_[(sequence - 1) % capacity];
+    slot = {input, sequence, 0, 0};
+    if (input.mode != Mode::Wspr) slot.completion.keyed_job = identity;
     ++count_;
 }
 
@@ -263,9 +312,9 @@ bool Sender::unsigned_record(Packet& packet, const Pending& pending) {
             packet.append(",") && dec(c.dbm) && packet.append(",") && hx(c.payload,13) &&
             packet.append(",") && dec(c.dial) && packet.append(",") &&
             (c.placement_present ? hx(static_cast<std::uint64_t>(c.placement),16) : packet.append("null")) &&
-            packet.append(",") && dec(c.selector) && packet.append("]]");
+            packet.append(",") && dec(c.selector) && packet.append(",") && append_correction(packet, c.correction) && packet.append("]]");
     }
-    if (!header(packet, "completion", pending.sequence) || !quoted_hex(packet, c.job) ||
+    if (!header(packet, "completion", pending.sequence) || !quoted_hex(packet, c.keyed_job) ||
         !packet.append(",") || !number(packet, c.occurrence) || !packet.append(",") ||
         !quoted(packet, modes[static_cast<unsigned>(c.mode)]) || !packet.append(",") ||
         !number(packet, c.planned) || !packet.append(",") ||

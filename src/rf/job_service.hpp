@@ -1,5 +1,7 @@
 #pragma once
 
+#include "rf/applied_correction.hpp"
+
 #include "runtime/input_buffer.hpp"
 #include "runtime/sha256.hpp"
 
@@ -306,6 +308,7 @@ struct Job {
     std::optional<MessagePresentation> message = {};
 
     std::optional<NativeFrame> native_frame = {};
+    AppliedCorrection applied_correction{}; // Execution evidence, excluded from the request digest.
 
     bool operator==(const Job&) const = default;
 };
@@ -509,6 +512,7 @@ class AdjustmentList {
 struct PrepareResult {
     bool accepted = false;
     std::vector<FrequencyAdjustment> adjustments;
+    AppliedCorrection correction{};
 };
 
 // Observation from the local RF worker.

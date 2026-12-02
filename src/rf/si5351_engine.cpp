@@ -124,6 +124,7 @@ execution::PrepareResult Engine::prepare(const execution::Job& job) {
         fail("si5351_lock_or_prime_failed");
         return {};
     }
+    result.correction = {candidate.plan->synthesis.correction_ppb, 0, execution::CorrectionBackend::Si5351};
     plan_ = std::move(candidate.plan);
     primed_ = true;
     primed_tone_ = 0;

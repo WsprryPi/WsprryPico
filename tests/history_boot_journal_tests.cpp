@@ -10,6 +10,12 @@
 
 using namespace wsprrypico;
 
+namespace wsprrypico::history {
+struct SenderBoundaryFixture {
+    static void last_sequence(Sender& sender) { sender.completion_sequence_ = UINT64_MAX - 1; }
+};
+} // namespace wsprrypico::history
+
 namespace {
 class Flash : public standalone::Flash {
   public:
@@ -68,7 +74,9 @@ void sender_contract() {
     history::Sender sender(pico, &testing::history_mac);
     sender.scope(&scope);
     history::Completion finite{};
-    assert(history::parse_hex("eeeeeeeeeeeeeeee18ec8f61a792ca00", finite.job));
+    history::Id identity{};
+    assert(history::parse_hex("eeeeeeeeeeeeeeee18ec8f61a792ca00", identity));
+    finite.correction = {21000, 1000, execution::CorrectionBackend::Direct, execution::CorrectionSource::Pps};
     finite.occurrence = 21;
     finite.planned = 1795968001000000000ULL;
     finite.actual = 5000000000ULL;
@@ -88,9 +96,9 @@ void sender_contract() {
     std::string packet;
     for (unsigned skip = 0; skip < 16; ++skip)
         sender.lost_capture();
-    sender.complete(finite);
-    constexpr std::string_view completion = R"WIRE(["wsprry-history-udp/1","completion","11111111111111111111111111111111","22222222222222222222222222222222","33333333333333333333333333333333","44444444444444444444444444444444","0000000000000002","1","17",["wspr","0000000000000015","18ec8f61a792ca00","000000012a05f200","0000001ae9d1f200",2,1,2,"ABC/AB1CDE","RR99XX",60,"116a5291b8efd",144488000,null,2],"c94e29549612b180908e3777292f43ed86d036d98902856a8b6e6377b87500c8"])WIRE";
-    constexpr std::string_view receipt = R"WIRE(["wsprry-history-udp/1","ack","11111111111111111111111111111111","22222222222222222222222222222222","33333333333333333333333333333333","44444444444444444444444444444444","0000000000000002","1","17",["completion","31203e7164a2d165d6205646adcff52c3436b5a65f8163d56452de77594b20a7"],"353a5933c6e00c020e1329c79a72ea0034de2a3c77db8fa39cbf1efdd1d3b9f0"])WIRE";
+    sender.complete(finite, identity);
+    constexpr std::string_view completion = R"WIRE(["wsprry-history-udp/1","completion","11111111111111111111111111111111","22222222222222222222222222222222","33333333333333333333333333333333","44444444444444444444444444444444","0000000000000002","1","17",["wspr","0000000000000015","18ec8f61a792ca00","000000012a05f200","0000001ae9d1f200",2,1,2,"ABC/AB1CDE","RR99XX",60,"116a5291b8efd",144488000,null,2,"p1d8a818a88"],"799abea341fa342abdaa6ec137ff02a1efa29b3962ed8527997729420dfc22fc"])WIRE";
+    constexpr std::string_view receipt = R"WIRE(["wsprry-history-udp/1","ack","11111111111111111111111111111111","22222222222222222222222222222222","33333333333333333333333333333333","44444444444444444444444444444444","0000000000000002","1","17",["completion","c3e69e5a3c5816b1b87805f4ab39c9d8d5ef3e652503da96721340ca5836d9f3"],"3bc5373178405bf7c0ac95e4af9d1b9c8495199e4dfc37aeb7dd4f8101c37067"])WIRE";
     assert(sender.count() == 1);
     assert(!sender.acknowledge(receipt));
     for (unsigned wait = 0; wait < 60; ++wait)
@@ -100,6 +108,12 @@ void sender_contract() {
     assert(packet.find("\"gap\"") != std::string::npos);
     sender.poll(61000, true, sent, &packet);
     assert(packet == completion);
+    finite.correction = {-300, -300, execution::CorrectionBackend::Si5351, execution::CorrectionSource::Manual};
+    packet.clear();
+    sender.poll(62000, true, sent, &packet);
+    // An unacknowledged gap can take this send opportunity.
+    if (packet != completion) sender.poll(63000, true, sent, &packet);
+    assert(packet == completion);
     auto invalid = std::string(receipt);
     invalid[invalid.size() - 3] ^= 1;
     assert(!sender.acknowledge(invalid));
@@ -107,14 +121,14 @@ void sender_contract() {
     assert(!sender.acknowledge(receipt));
 
     for (unsigned n = 0; n < history::Sender::capacity + 1; ++n)
-        sender.complete(finite);
+        sender.complete(finite, identity);
     assert(sender.count() == history::Sender::capacity);
     scope.generation++;
     sender.scope(&scope);
     assert(sender.count() == 0 && !sender.acknowledge(receipt));
     for (unsigned n = 1; n <= history::Sender::capacity; ++n) {
         finite.occurrence = n;
-        sender.complete(finite);
+        sender.complete(finite, identity);
     }
     for (unsigned n = 1; n <= history::Sender::capacity; ++n) {
         packet.clear();
@@ -122,9 +136,29 @@ void sender_contract() {
         const auto identity = "\"" + std::to_string(n) + "\",[\"wspr\",";
         assert(packet.find(identity) != std::string::npos);
     }
+    auto widest = finite;
+    widest.occurrence = widest.terminal = UINT64_MAX;
+    widest.actual = UINT64_MAX - 110592000000ULL;
+    widest.type = 3;
+    widest.frame_count = widest.frame_index = 1;
+    std::copy_n("<ABC/AB1CDE>", 12, widest.call.begin());
+    widest.payload = 0x2e152ab8ec103ULL;
+    widest.selector = execution::i2c_frame_selector(255);
+    widest.placement_present = 1;
+    widest.placement = -1;
+    widest.correction = {-19500, 500, execution::CorrectionBackend::Si5351, execution::CorrectionSource::Pps};
+    scope.generation = UINT64_MAX;
+    scope.enrollment.epoch = UINT32_MAX;
+    sender.scope(&scope);
+    history::SenderBoundaryFixture::last_sequence(sender);
+    sender.complete(widest, identity);
+    packet.clear();
+    sender.poll(0, true, sent, &packet);
+    assert(packet.size() == history::Sender::max_datagram && packet.find("P13a7418894") != packet.npos);
+
     scope.retiring = true;
     sender.scope(&scope);
-    sender.complete(finite);
+    sender.complete(finite, identity);
     packet.clear();
     sender.poll(999000, true, sent, &packet);
     assert(sender.count() == 0 && packet.empty());
