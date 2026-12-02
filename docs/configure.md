@@ -78,7 +78,7 @@ See [output and reference options](reference/time.md#understand-the-output-and-r
 (ntp-update-timeout)=
 ### NTP update timeout
 
-The **NTP update timeout: Continue without a valid NTP update for (minutes).** control sets how long previously synchronized NTP time remains usable without a new valid update. The default is **60 minutes**. Enter **1–1440 whole minutes**, or **0** to keep using the last synchronized time indefinitely. This setting does not extend browser-time holdover. Zero removes the Pico's NTP source-age cutoff. Uncertainty remains visible, time can drift, and a valid initial time is still required after startup. Choose **Save timeout** while idle, then restart the Pico to activate the change. An increase in UTC uncertainty alone does not pause native scheduled transmissions.
+The **NTP update timeout: Continue without a valid NTP update for (minutes).** control sets how long previously synchronized NTP time remains usable without a new valid update. The default is **60 minutes**. Enter **1–1440 whole minutes**, or **0** to keep using the last synchronized time indefinitely. This setting does not extend browser-time holdover. Zero removes the Pico's NTP source-age cutoff. Uncertainty remains visible, time can drift, and a valid initial time is still required after startup. Choose **Save timeout** while idle, then restart the Pico to activate the change. Increasing UTC uncertainty alone does not pause native scheduled transmissions.
 
 **Carrier calibration** corrects RF frequency in every mode. Edit **Manual correction (ppm)** and choose **Save calibration**; the saved correction applies when the Pico prepares the next job. Network time disciplines UTC separately. See [Time and frequency correction](reference/time.md#manual-frequency-correction) for measuring the correction.
 
@@ -129,7 +129,7 @@ Your existing WSPR schedule or repeating Morse-message settings still decide whe
 
 Choose **Read saved gray-line settings**, edit the morning and evening periods, then choose **Save gray-line settings**. Saved changes apply to future scheduled transmissions without a restart. You still need to enable the WSPR schedule or repeating message separately.
 
-Gray-line settings remain disabled until a standalone station configuration is applied. If the page reports that none is applied, complete and apply the station settings first; reading the page does not create a station configuration or enable a schedule.
+Gray-line settings remain disabled until you apply a standalone station configuration. If the page reports that none is applied, complete and apply the station settings first; reading the page does not create a station configuration or enable a schedule.
 
 Reading saved settings keeps your unsaved edits. Choose **Discard gray-line entries** to replace them with the values from the last read. If a save reply is lost or unclear, read the saved settings again before saving. If the entries were kept from another Pico or from before a restart, review them and choose **Use entries for this Pico** before reusing them.
 
@@ -176,7 +176,7 @@ Ordinary firmware supports the tested **QRP Labs Rev. 6 module with its 25 MHz T
 
 (gps-and-pps)= External XA requires compatible module wiring, electrical levels, and grounding. An independent RF gate requires an inactive hardware bias. The Si5351 drive setting is nominal and applies to the selected transmit clock. Register readback reports the selected setting. Measure RF power in the loaded path and set reported WSPR dBm separately. Saving settings alone does not enable an output. A separately powered module can continue producing output while the Pico resets or after a failed bus transaction.
 
-Positive manual correction lowers programmed RF for a fast reference. Loopback measures a clock ratio and does not establish UTC or absolute RF accuracy. Trusted reference use requires a known uncertainty and can reduce timer drift after an accepted UTC observation; it does not extend time validity. See [trusted local reference](reference/time.md#use-a-trusted-loopback-while-offline). Automatic Si5351 correction requires enabled GPS, validated UTC/PPS association, and a separate CLK2 loopback measurement.
+Positive manual correction lowers programmed RF for a fast reference. Loopback measures a clock ratio and does not establish UTC or absolute RF accuracy. Using a trusted reference requires a known uncertainty and can reduce timer drift after an accepted UTC observation; it does not extend time validity. See [trusted local reference](reference/time.md#use-a-trusted-loopback-while-offline). Automatic Si5351 correction requires enabled GPS, validated UTC/PPS association, and a separate CLK2 loopback measurement.
 
 ### GPS and PPS
 

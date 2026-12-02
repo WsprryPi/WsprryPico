@@ -4,14 +4,14 @@
 
 ## Understand the output and reference options
 
-Choose an RF output engine first, then configure the time source and any frequency correction needed for that hardware. GPS and PPS can be used with either RF engine.
+Choose an RF output engine first, then configure the time source and any frequency correction needed for that hardware. You can use GPS and PPS with either RF engine.
 
 | Option | What it does | When to use it |
 | --- | --- | --- |
 | **Direct GPIO / PIO** | Generates the RF signal using the Pico's clock and an RF GPIO. The validation setup uses GP2. | Select this engine when using the Pico's direct RF output. |
 | **Si5351** | Generates RF with an external synthesizer and its own crystal or TCXO reference, controlled by the Pico over I²C. | Select this engine when using a supported Si5351 module. |
 | **GPS serial input** | Supplies UTC date/time labels and position from the receiver. | Connect it together with PPS for GPS time and automatic GPS/PPS calibration. GPS is optional when another supported time source is available. |
-| **PPS input** | Marks each second boundary. The associated GPS serial message identifies which UTC second it is. | Use it with the GPS serial input and a validated pulse association. |
+| **PPS input** | Marks each second boundary. The associated GPS serial message identifies the UTC second. | Use it with the GPS serial input and a validated pulse association. |
 | **Si5351 CLK2 loopback** | Lets the Pico measure the synthesizer reference separately from its own clock. | Required for automatic Si5351 frequency correction; also supports optional trusted-reference clock-rate assistance. |
 | **Manual or automatic carrier correction** | Compensates for RF frequency error. With automatic correction enabled, manual correction becomes residual trim. | Use a measured manual correction, or GPS/PPS automatic correction after checking the result against a trustworthy reference. |
 
@@ -55,7 +55,7 @@ GPS/PPS can measure the Pico oscillator, while PPS plus CLK2 loopback measures t
 
 Conducted checks on the validation platform exercised Si5351 CLK0 output with CLK2 loopback, GPS-only startup without NTP, correction behavior, and a complete paired WSPR transmission. They do not establish calibrated absolute RF launch timing or consistently improved absolute carrier accuracy.
 
-GP2 is the separate direct GPIO RF output. GPS/PPS automatic correction improved its measured carrier accuracy at the selected 160 m, 60 m, and 10 m test points in two off/on comparisons per point. Si5351 correction did not show consistent improvement across both comparisons. Check carrier accuracy for the hardware and settings in use; automatic correction does not guarantee that every oscillator becomes more accurate. Launch timing is accepted for the intended operating needs, with roughly one second early or late acceptable; this is not a precision UTC timing guarantee. PPS remained connected. Loss and reacquisition are covered by software checks; physically removing the PPS wire is outside the selected test scope.
+GP2 is the separate direct GPIO RF output. GPS/PPS automatic correction improved its measured carrier accuracy at the selected 160 m, 60 m, and 10 m test points in two off/on comparisons per point. Si5351 correction did not show consistent improvement across both comparisons. Check carrier accuracy for the hardware and settings in use; automatic correction does not guarantee that every oscillator becomes more accurate. Launch timing is accepted for the intended operating needs, with roughly one second early or late acceptable; this is not a precision UTC timing guarantee. Software checks cover loss and reacquisition. The physical tests kept the PPS wire connected.
 
 ### Measured carrier-error examples
 

@@ -63,7 +63,7 @@ This is the direct GPIO RF path. The Si5351 configuration below has its own **CL
 
 The Si5351 synthesizer and GPS receiver are **independent, optional additions** to the base platform. Fit either module on its own or both together. The synthesizer provides a separate RF source; the GPS receiver provides serial time data and PPS. Choosing one does not require choosing the other. Each section below shows only its module’s connections; wire only the modules selected for the setup.
 
-Both module drawings use the **flipped underside view**, with **USB at the top**, **physical pin 40 at upper left**, and **physical pin 1 at upper right**. GPIO names such as GP5 and physical header numbers such as pin 7 are different numbering systems. The assignments agree with the [Pico 2 W pinout](https://pico2w.pinout.xyz/).
+Both module drawings use the **flipped underside view**, with **USB at the top**, **physical pin 40 at upper left**, and **physical pin 1 at upper right**. GPIO names such as GP5 and physical header numbers such as pin 7 are different numbering systems. These assignments match the [Pico 2 W pinout](https://pico2w.pinout.xyz/).
 
 Disconnect USB and other power before changing connections. On the left header, counting from the USB end, the first five pins are **40 VBUS**, **39 VSYS**, **38 GND**, **37 3V3_EN**, and **36 3V3 OUT**. The GPS supply belongs on **pin 36**, the fifth position. **Pin 37 is regulator enable, not a power output**; loading it can reset or shut down the Pico.
 
@@ -93,7 +93,7 @@ Module pin numbers in this table refer to the **QRP Labs board header**, not the
 
 *QRP Labs board artwork used with permission from Hans Summers, QRP Labs. Wiring annotations added by WsprryPico.*
 
-The module's onboard regulator converts the 5 V supply on pin 10 to approximately 3.3 V for the synthesizer and fitted TCXO. **Pin 11 is the supply for the I²C level-converter pull-up resistors**, rather than the synthesizer's main power input. These functions are described separately in the [Rev. 5 manual, pages 1–2](https://qrp-labs.com/images/synth/synth_assembly5.pdf).
+The module's onboard regulator converts the 5 V supply on pin 10 to approximately 3.3 V for the synthesizer and fitted TCXO. **Pin 11 supplies the I²C level-converter pull-up resistors**. Pin 10 provides the synthesizer’s main power input. These functions are described separately in the [Rev. 5 manual, pages 1–2](https://qrp-labs.com/images/synth/synth_assembly5.pdf).
 
 The synthesizer uses I²C address `0x60`. Module pin 11 is unconnected in this harness, so it does not supply the module's I²C pull-up resistors. The bench arrangement relies on Pico internal pull-ups on GP4 and GP5, with a 100 kHz bus. Check bus voltage levels and rise times when changing cable length, bus speed, or module assembly.
 
