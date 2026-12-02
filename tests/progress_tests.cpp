@@ -171,6 +171,67 @@ void domains_and_admission() {
     REQUIRE(public_read.body.find("\"last_receipt\":null") != std::string::npos);
     REQUIRE(public_read.body.find("\"last_outcomes\":{\"locator\":\"cleared\"}") != std::string::npos);
 }
+void candidate_parity() {
+    ProgressFixture f;
+    const auto parsed_candidate = [&](const standalone::Config& c, std::string_view domain = "all") {
+        auto expected = standalone::parse_config(standalone::serialize_config(c));
+        if (domain != "drive" && !encoding::valid_station_details(c.callsign, c.locator, c.power_dbm))
+            expected.reset();
+        REQUIRE(f.progress.candidate(c, domain, true) == expected);
+    };
+    auto c = *standalone::parse_config(config);
+    parsed_candidate(c); // Legacy omitted pins and active-high amplifier default.
+    c.pins.amplifier_active_high = false;
+    c.ssid.assign(32, '"');
+    c.password.assign(63, '\\');
+    c.ntp_ipv4 = std::string(63, 'a') + "." + std::string(63, 'b') + "." +
+                 std::string(63, 'c') + "." + std::string(61, 'd');
+    c.schedules.clear();
+    for (unsigned i = 0; i < 8; ++i)
+        c.schedules.push_back({86400, i * 120});
+    auto& si = c.si5351.emplace();
+    si.synthesis.reference_hz = 25'000'000;
+    si.synthesis.reference = rf::si5351::Reference::ExternalXa;
+    c.gps.emplace().enabled = true;
+    c.gray_line.morning.enabled = true;
+    c.ntp_timeout_s = 0;
+    REQUIRE(standalone::parse_config(standalone::serialize_config(c)) == c);
+    parsed_candidate(c); // Direct engine preserves inactive Si5351 and escaped credentials.
+    si.automatic_calibration = true;
+    parsed_candidate(c); // Storage requires GPS pairing even when Si5351 is inactive.
+    si.automatic_calibration = false;
+    c.pins.button = c.gps->rx_gp;
+    parsed_candidate(c);
+    c.pins.button = 14;
+    c.pins.engine = hardware::PinPlan::Engine::I2c;
+    c.pins.rf.reset();
+    c.pins.i2c_pair = 1;
+    si.loopback_input = 17;
+    si.synthesis.loopback = rf::si5351::Output::Clk2;
+    c.pins.indicator = hardware::PinPlan::Indicator::External;
+    c.pins.indicator_gp = 17;
+    parsed_candidate(c);
+    si.loopback_input = 7;
+    parsed_candidate(c);
+    c.schedules[1] = {120, 0};
+    parsed_candidate(c); // Different first slots can still intersect.
+    c.schedules.clear();
+    c.enabled = true;
+    parsed_candidate(c);
+    c.enabled = false;
+    c.callsign.clear();
+    c.locator.clear();
+    parsed_candidate(c);
+    REQUIRE(f.save(R"({"gpio_drive_ma":4})").status == 200);
+    parsed_candidate(c, "drive");
+
+    // The wire boundary counts bytes including escapes and optional members.
+    auto bytes = standalone::serialize_config(c);
+    REQUIRE(bytes.size() < standalone::max_config_bytes);
+    bytes.append(standalone::max_config_bytes - bytes.size(), ' ');
+    REQUIRE(standalone::parse_config(bytes) == c);
+    REQUIRE(!standalone::parse_config(bytes + ' '));
+}
 struct TornFlash : Flash {
     int pages=-1;
     bool program(std::size_t offset, std::span<const std::uint8_t> data) override {
@@ -196,6 +257,7 @@ void torn_progress() {
 }
 } // namespace
 int main() {
+    candidate_parity();
     independent(); legacy_authority(); mixed_and_revisions(); coupled_and_preservation(); faults_and_secrets(); domains_and_admission(); torn_progress();
     std::cout << "progress persistence/API tests passed: " << progress_checks << " explicit assertions\n";
 }

@@ -293,49 +293,71 @@ HttpResponse BrowserApi::progress_readback(bool station_only, bool drive, bool a
     if (consumer_runtime_ && consumer_runtime_->network_profile() && applied &&
         (!applied->callsign.empty() || !applied->locator.empty()))
         applied.reset();
-    const auto candidate = progress_->candidate(applied, "all", drive, amplifier);
-    const auto station = progress_->station_candidate(applied);
+    bool complete, matches_applied;
+    {
+        const auto candidate = progress_->candidate(applied, "all", drive, amplifier);
+        complete = candidate.has_value();
+        matches_applied = candidate && applied && *candidate == *applied &&
+                          (!drive || progress_->drive_matches(applied->gpio_drive_ma));
+    }
+    std::string plan = "null";
+    bool station_complete;
+    {
+        const auto station = progress_->station_candidate(applied);
+        station_complete = station.has_value();
+        if (station)
+            plan = application::wspr_plan(*station);
+    }
+    const bool station_ready = progress_->candidate(applied, "station").has_value();
+    const bool network_ready = progress_->candidate(applied, "network").has_value();
+    const bool radio_ready = progress_->candidate(applied, "radio", drive, amplifier).has_value();
+    const bool drive_ready = drive && progress_->candidate(std::optional{drive_baseline()},
+                                                          "drive", true).has_value();
     // Keep the backing scheduler status string alive while reading its views.
     const auto status_text = scheduler_.status();
     const auto status = json::parse(status_text);
-    auto result = ok(
-        "{\"schema\":" +
-        json::quote(amplifier ? "progress"
-                    : drive   ? "progress"
-                              : "progress") +
-        ",\"target\":" + application::target(device_, service_.status().boot_id) +
-        ",\"draft_revision\":" + json::quote(std::to_string(progress_->sequence())) +
-        ",\"config_revision\":" + json::quote(std::to_string(store_.config_sequence())) +
-        ",\"profile_revision\":" +
-        json::quote(std::to_string(consumer_runtime_ ? consumer_runtime_->generation() : 0)) +
-        ",\"fields\":" + progress_->fields(true, station_only, drive, amplifier) +
-        ",\"last_receipt\":" + (station_only ? std::string("null") : progress_->receipt()) +
-        ",\"last_outcomes\":" + progress_->outcomes(station_only, drive) + ",\"applied_station\":" +
-        (applied && encoding::valid_station_details(applied->callsign, applied->locator,
-                                                    applied->power_dbm)
-             ? application::station(*applied)
-             : "null") +
-        ",\"station\":" + progress_->station_fields(applied) +
-        ",\"station_complete\":" + (station ? "true" : "false") +
-        ",\"complete\":" + (candidate ? "true" : "false") + ",\"apply_domains\":{\"station\":" +
-        (progress_->candidate(applied, "station") ? "true" : "false") + ",\"network\":" +
-        (progress_->candidate(applied, "network") ? "true" : "false") + ",\"radio\":" +
-        (progress_->candidate(applied, "radio", drive, amplifier) ? "true" : "false") +
-        (drive ? ",\"drive\":" + std::string(progress_->candidate(std::optional{drive_baseline()},
-                                                                  "drive", true)
-                                                 ? "true"
-                                                 : "false")
-               : "") +
-        ",\"all\":" + (candidate ? "true}" : "false}") + ",\"wspr_plan\":" +
-        (station ? application::wspr_plan(*station) : "null") + ",\"schedule_enabled\":" +
-        (station_only ? std::string("null") : std::string(status->get("enabled")->raw)) +
-        ",\"schedule_suspended\":" +
-        (station_only ? std::string("null") : std::string(status->get("suspended")->raw)) +
-        ",\"matches_applied\":" +
-        (candidate && applied && *candidate == *applied &&
-                 (!drive || progress_->drive_matches(applied->gpio_drive_ma))
-             ? "true}"
-             : "false}"));
+    const auto boolean = [](bool value) { return value ? "true" : "false"; };
+    std::string body = "{\"schema\":\"progress\",\"target\":";
+    body += application::target(device_, service_.status().boot_id);
+    body += ",\"draft_revision\":" + json::quote(std::to_string(progress_->sequence()));
+    body += ",\"config_revision\":" + json::quote(std::to_string(store_.config_sequence()));
+    body += ",\"profile_revision\":" +
+            json::quote(std::to_string(consumer_runtime_ ? consumer_runtime_->generation() : 0));
+    body += ",\"fields\":" + progress_->fields(true, station_only, drive, amplifier);
+    body += ",\"last_receipt\":";
+    body += station_only ? "null" : progress_->receipt();
+    body += ",\"last_outcomes\":" + progress_->outcomes(station_only, drive);
+    body += ",\"applied_station\":";
+    body += applied && encoding::valid_station_details(applied->callsign, applied->locator,
+                                                       applied->power_dbm)
+                ? application::station(*applied)
+                : "null";
+    body += ",\"station\":" + progress_->station_fields(applied);
+    body += ",\"station_complete\":";
+    body += boolean(station_complete);
+    body += ",\"complete\":";
+    body += boolean(complete);
+    body += ",\"apply_domains\":{\"station\":";
+    body += boolean(station_ready);
+    body += ",\"network\":";
+    body += boolean(network_ready);
+    body += ",\"radio\":";
+    body += boolean(radio_ready);
+    if (drive) {
+        body += ",\"drive\":";
+        body += boolean(drive_ready);
+    }
+    body += ",\"all\":";
+    body += boolean(complete);
+    body += "},\"wspr_plan\":" + plan;
+    body += ",\"schedule_enabled\":";
+    body += station_only ? "null" : std::string(status->get("enabled")->raw);
+    body += ",\"schedule_suspended\":";
+    body += station_only ? "null" : std::string(status->get("suspended")->raw);
+    body += ",\"matches_applied\":";
+    body += boolean(matches_applied);
+    body += '}';
+    auto result = ok(std::move(body));
     result.etag = revision();
     return result;
 }

@@ -59,6 +59,8 @@ inline Config factory_config() {
 }
 std::optional<Config> parse_config(std::string_view text);
 std::string serialize_config(const Config& config, bool amplifier_view = false);
+bool valid_schedules(const Config&);
+bool valid_config_combination(const Config&);
 std::string validate_rf_configuration(const Config&, const hardware::FilterSettings& = {});
 bool valid_gpio_drive(unsigned ma);
 bool valid_gpio_drive_token(execution::json::Value value);

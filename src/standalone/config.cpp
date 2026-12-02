@@ -187,6 +187,34 @@ bool valid_wifi_credentials(std::string_view ssid, std::string_view password,
                             std::string_view time_server) {
     return printable(ssid, 1, 32) && printable(password, 8, 63) && valid_time_server(time_server);
 }
+bool valid_schedules(const Config& config) {
+    if ((config.enabled && config.schedules.empty()) || config.schedules.size() > 8)
+        return false;
+    for (auto it = config.schedules.begin(); it != config.schedules.end(); ++it) {
+        const auto [period, phase] = *it;
+        if (period < 120 || period > 86400 || period % 120 || 86400 % period ||
+            phase >= period || phase % 120)
+            return false;
+        for (auto prior = config.schedules.begin(); prior != it; ++prior) {
+            const auto gcd = std::gcd(prior->period_s, period);
+            if (prior->phase_s % gcd == phase % gcd)
+                return false;
+        }
+    }
+    return true;
+}
+// Saved settings and individual drafts have already passed their wire decoders.
+bool valid_config_combination(const Config& c) {
+    if (!hardware::operational(c.pins) ||
+        (c.si5351 && !hardware::validate_si5351_settings(*c.si5351).empty()) ||
+        (c.si5351 && c.si5351->automatic_calibration &&
+         (!c.gps || !c.gps->enabled || !c.gps->pairing_qualified)))
+        return false;
+    if (c.gps && !hardware::validate_gps(c.pins, c.si5351, *c.gps).empty())
+        return false;
+    return c.pins.engine != hardware::PinPlan::Engine::I2c ||
+           (c.si5351 && hardware::validate_si5351(c.pins, *c.si5351).valid());
+}
 std::optional<Config> parse_config(std::string_view text) {
     using namespace execution::json;
     if (text.size() > max_config_bytes)
@@ -273,7 +301,7 @@ std::optional<Config> parse_config(std::string_view text) {
     }
     if (const auto pins = root->get("pins")) {
         auto parsed = hardware::parse_plan(std::string(pins->raw));
-        if (!parsed || !hardware::operational(*parsed))
+        if (!parsed)
             return {};
         c.pins = *parsed;
     }
@@ -288,14 +316,11 @@ std::optional<Config> parse_config(std::string_view text) {
     if (const auto supplied = root->get("gps")) {
         if (supplied->raw != "null") {
             const auto parsed = hardware::parse_gps(std::string(supplied->raw));
-            if (!parsed || !hardware::validate_gps(c.pins, c.si5351, *parsed).empty()) return {};
+            if (!parsed) return {};
             c.gps = *parsed;
         }
     }
-    if (c.si5351 && c.si5351->automatic_calibration &&
-        (!c.gps || !c.gps->enabled || !c.gps->pairing_qualified)) return {};
-    if (c.pins.engine == hardware::PinPlan::Engine::I2c &&
-        (!c.si5351 || !hardware::validate_si5351(c.pins, *c.si5351).valid()))
+    if (!valid_config_combination(c))
         return {};
     c.enabled = root->get("enabled")->boolean();
     if (const auto expiry = root->get("expires_utc_s")) {
@@ -329,22 +354,18 @@ std::optional<Config> parse_config(std::string_view text) {
           valid_wifi_credentials(c.ssid, c.password, c.ntp_ipv4)))
         return {};
     const auto schedules = entries.elements(9);
-    if ((c.enabled && schedules.empty()) || schedules.size() > 8)
+    if (schedules.size() > 8)
         return {};
     for (auto entry : schedules) {
         Schedule s;
         if (!fields(entry, {"period_s", "phase_s"}) ||
             !integer(*entry.get("period_s"), s.period_s) ||
-            !integer(*entry.get("phase_s"), s.phase_s) || s.period_s < 120 || s.period_s > 86400 ||
-            s.period_s % 120 || 86400 % s.period_s || s.phase_s >= s.period_s || s.phase_s % 120)
+            !integer(*entry.get("phase_s"), s.phase_s))
             return {};
-        for (const auto& prior : c.schedules) {
-            const auto gcd = std::gcd(prior.period_s, s.period_s);
-            if (prior.phase_s % gcd == s.phase_s % gcd)
-                return {}; // Recurrences intersect, even if their first slots differ.
-        }
         c.schedules.push_back(s);
     }
+    if (!valid_schedules(c))
+        return {};
     return c;
 }
 std::string serialize_config(const Config& c, bool amplifier_view) {

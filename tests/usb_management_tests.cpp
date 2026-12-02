@@ -1,4 +1,8 @@
+#include "application/resources.hpp"
+#include "usb_local_fixture.hpp"
+#include "network/local_usb_api.hpp"
 #include "standalone/execution_profile.hpp"
+#include "standalone/progress.hpp"
 #include "usb/management_endpoint.hpp"
 #include "usb/time_exchange.hpp"
 #include "runtime/json.hpp"
@@ -87,6 +91,102 @@ network::HttpRequest time_request(std::string method, std::string path, std::str
     r.path = std::move(path);
     r.body = std::move(body);
     return r;
+}
+void installer_progress_snapshot() {
+    network_test::Fixture f;
+    network_test::Flash drafts;
+    standalone::Progress progress(drafts);
+    CHECK(progress.load());
+    f.api.progress_settings(progress);
+    network_test::Media media;
+    provisioning::ProfileStore profiles(media);
+    provisioning::RuntimeProfile runtime;
+    network_test::Platform platform;
+    CHECK(profiles.load() && runtime.load(profiles, device, provisioning::BuildBundleState::Absent));
+    provisioning::HostnameSettings hostname(profiles, runtime, platform, device, "test.local",
+                                            "test.local");
+    f.api.hostname_settings(hostname);
+    auto config = *standalone::parse_config(network_test::config);
+    config.pins.engine = hardware::PinPlan::Engine::I2c;
+    config.pins.rf.reset();
+    config.pins.i2c_pair = 1; // GP4/GP5
+    config.pins.indicator = hardware::PinPlan::Indicator::External;
+    config.pins.indicator_gp = 17;
+    auto& si = config.si5351.emplace();
+    si.synthesis.reference_hz = 25'000'000;
+    si.synthesis.reference = rf::si5351::Reference::ExternalXa;
+    si.synthesis.drive_ma = 8;
+    si.synthesis.loopback = rf::si5351::Output::Clk2;
+    si.loopback_input = 7;
+    config.gps.emplace().enabled = true;
+    CHECK(f.store.save(config));
+    CHECK(standalone::parse_config(standalone::serialize_config(config)) == config);
+    const auto before = f.flash.bytes;
+    const auto draft_before = drafts.bytes;
+    const auto revision = f.api.revision();
+    const auto boot_id = f.service.status().boot_id;
+    network::LocalUsbApi api(f.api);
+    usb::ManagementEndpoint endpoint(device, boot_id, "test",
+        [&](const auto& request, auto transaction) { return api.handle(request, transaction); },
+        [&](auto transaction, bool delivered) { api.finish(transaction, delivered); });
+    endpoint.connect(session);
+    send(endpoint, common(1, "hello") + "}");
+    (void)drain(endpoint);
+    unsigned id = 1;
+    const auto envelope = [&](std::string_view operation) {
+        return common(id, operation) + ",\"session\":" + execution::json::quote(session) +
+               ",\"target\":" + application::target(device, boot_id);
+    };
+    for (std::string_view resource : {"capabilities", "status", "config", "progress", "hostname",
+                                      "standalone-frequency", "rf-calibration", "ntp-observations",
+                                      "message-schedule", "progress"}) {
+        ++id;
+        send(endpoint, envelope("request") + ",\"method\":\"GET\",\"path\":\"/api/control/v1/" +
+             std::string(resource) + "\",\"if_match\":\"\",\"body\":\"\"}");
+        for (unsigned i = 0; endpoint.output().empty() && i < 128; ++i)
+            endpoint.poll(1);
+        const auto wire = drain(endpoint);
+        const auto response = execution::json::parse(wire);
+        CHECK(response->get("status")->integer() == 200 && response->get("delivery_required")->boolean());
+        CHECK(response->get("target")->get("boot_id")->string() == boot_id);
+        if (resource == "progress") {
+            CHECK(response->get("etag")->string() == revision);
+            const auto text = response->get("body")->string();
+            const auto doc = execution::json::parse(text);
+            CHECK(doc && text.find(config.password) == std::string::npos);
+            CHECK(execution::json::fields(*doc, {"contract", "schema", "target", "draft_revision",
+                "config_revision", "profile_revision", "fields", "last_receipt", "last_outcomes",
+                "applied_station", "station", "station_complete", "complete", "apply_domains",
+                "wspr_plan", "schedule_enabled", "schedule_suspended", "matches_applied"}));
+            CHECK(doc->get("contract")->string() == "Wsprry-Control/1" &&
+                  doc->get("schema")->string() == "progress");
+            CHECK(doc->get("target")->raw == application::target(device, boot_id));
+            CHECK(doc->get("config_revision")->string() == std::to_string(f.store.config_sequence()));
+            CHECK(doc->get("profile_revision")->string() == "0");
+            CHECK(doc->get("station")->raw == progress.station_fields(config));
+            CHECK(doc->get("wspr_plan")->raw == application::wspr_plan(config));
+            CHECK(doc->get("schedule_suspended")->raw == "false");
+            CHECK(doc->get("complete")->boolean() && doc->get("station_complete")->boolean());
+            CHECK(doc->get("matches_applied")->boolean() && !doc->get("schedule_enabled")->boolean());
+            CHECK(doc->get("applied_station")->get("callsign")->string() == config.callsign);
+            CHECK(doc->get("fields")->raw == "{}" && doc->get("last_receipt")->raw == "null");
+            CHECK(doc->get("last_outcomes")->raw == "{}" && doc->get("draft_revision")->string() == "0");
+            const auto domains = *doc->get("apply_domains");
+            for (const auto key : {"all", "station", "network", "radio"})
+                CHECK(domains.get(key)->boolean());
+            CHECK(!domains.get("drive")->boolean());
+        }
+        send(endpoint, envelope("ack") + "}");
+        const auto ack = drain(endpoint);
+        const auto acknowledged = execution::json::parse(ack);
+        CHECK(acknowledged->get("status")->integer() == 200 &&
+              !acknowledged->get("delivery_required")->boolean() &&
+              acknowledged->get("body")->string() == R"({"acknowledged":true})");
+    }
+    CHECK(!f.service.status().job_id && media.writes == 0);
+    CHECK(f.flash.bytes == before && drafts.bytes == draft_before && f.store.config() == config);
+    CHECK(f.service.status().boot_id == boot_id && f.api.revision() == revision);
+    CHECK(!f.service.status().output_active && !f.service.status().owner_id);
 }
 void escaped_frame_limits() {
     std::string payload;
@@ -189,6 +289,7 @@ void generated_frames() {
 }
 } // namespace
 int main() {
+    installer_progress_snapshot();
     escaped_frame_limits();
     generated_frames();
     unsigned handled = 0, delivered = 0, cancelled = 0;

@@ -62,6 +62,12 @@ The runtime button capture keeps its 2,048-word DMA ring in a separate 8 KiB-ali
 
 Inactive diagnostics do not reserve their full buffers. Activity tracing allocates its fixed 256-record storage only on the first successful BEGIN and retains it for subsequent reads and captures; recording itself never allocates. Console allocates its 8,192-byte ring on the first nonempty write and releases it on disconnect. Both optional allocations use the existing nullable buffer allocator and retain the common 32 KiB safety reserve. Their allocation failures refuse the diagnostic operation without starting a capture or queuing a partial console write. The RF waveform buffers and native job preparation reserve are independent and unchanged.
 
+The consumer image's post-link check traces the physical USB progress read through the foreground, dispatch callback, browser handler, and candidate validation. It counts saved registers and explicit stack reservations in the linked ARM instructions. Inlined work is part of the caller's frame. For tail branches it conservatively charges both frames. The report includes the largest measured candidate branch and its symbols. Missing required call edges or unsupported frame operations require inspection of the linked image.
+
+Core 0 has 32,768 bytes allocated. MSPLIM protects the lowest 4,096 bytes. The checker requires at least another 4,096 of the usable 28,672 bytes to remain above the limit. This allowance covers nested exception contexts (an extended floating-point exception frame uses up to 108 bytes with alignment), interrupt handler software frames, and uncounted library and allocator calls. It is an engineering margin. The checker measures the selected path statically. Target high-water evidence requires the same boot to complete the installer's USB read sequence with the saved hardware configuration.
+
+The consumer ELF from build 46897955586 used 28,840 bytes on the measured branch, 168 bytes beyond the usable budget. This includes the 88-byte pin-validation helper below the original incident subtotal. In the corrected release-optimized build, the progress handler's frame fell from 6,584 to 2,232 bytes. The largest measured branch used 23,608 bytes and left 5,064 bytes above MSPLIM.
+
 ## USB interfaces and monitoring
 
 The development USB identity uses TinyUSB's shared development VID `0xcafe` and PID `0x4012`. It is not a production USB allocation. The composite device has four CDC functions:

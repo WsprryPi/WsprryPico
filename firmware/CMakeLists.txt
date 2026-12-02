@@ -346,6 +346,9 @@ foreach(image IN LISTS wsprry_application_images)
     else()
         set(stack_guard_arguments)
     endif()
+    if(image STREQUAL "WsprryPico")
+        list(APPEND stack_guard_arguments --usb-progress)
+    endif()
     add_custom_command(TARGET ${image} POST_BUILD
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_stack_guards.py
                 $<TARGET_FILE:${image}> ${stack_guard_arguments} VERBATIM)

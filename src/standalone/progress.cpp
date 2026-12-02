@@ -309,9 +309,19 @@ std::optional<Config> Progress::candidate(const std::optional<Config>& applied,
             break;
         }
     }
-    if (domain != "drive" && !encoding::valid_station_details(c.callsign, c.locator, c.power_dbm))
+    // Saved settings and drafts have passed their wire decoders independently.
+    // Profile and domain overlays can change station, credentials and pin ownership.
+    const bool station_free = domain == "drive" && c.callsign.empty() && c.locator.empty() &&
+                              !c.enabled && encoding::valid_station_power(c.power_dbm);
+    if (!station_free && !encoding::valid_station_details(c.callsign, c.locator, c.power_dbm))
         return {};
-    return parse_config(serialize_config(c));
+    const bool network_valid = c.ssid.empty() && c.password.empty()
+                                   ? valid_time_server(c.ntp_ipv4)
+                                   : valid_wifi_credentials(c.ssid, c.password, c.ntp_ipv4);
+    if (!network_valid || !valid_schedules(c) || !valid_config_combination(c) ||
+        serialize_config(c).size() > max_config_bytes)
+        return {};
+    return c;
 }
 bool Progress::amplifier_view_required() const {
     if (!values_[6] || *values_[6] == "null")

@@ -326,7 +326,7 @@ def inspect_profile(directory, identifier, version, source, picotool='picotool',
     for checker, args in (
             ('check_standalone_image.py', []), ('check_btstack_pool_hooks.py', []),
             ('check_heap_hooks.py', []),
-            ('check_stack_guards.py', ['--physical'] if identifier == 'consumer' else []),
+            ('check_stack_guards.py', ['--physical', '--usb-progress'] if identifier == 'consumer' else []),
             ('check_gp14_rf_image.py', []) if identifier == 'consumer' else ('check_bootsel_topology.py', [])):
         subprocess.run([sys.executable, str(ROOT / 'scripts' / checker), str(elf), *args], check=True)
     if identifier == 'consumer':

@@ -24,6 +24,8 @@ class Progress {
                        bool amplifier_view = false) const;
     std::string station_fields(const std::optional<Config>& applied) const;
     std::optional<Config> station_candidate(const std::optional<Config>& applied) const;
+    // applied is a decoded saved configuration (possibly profile-overlaid) or the
+    // device's drive baseline. Draft fields have passed save/load validation.
     std::optional<Config> candidate(const std::optional<Config>& applied,
                                     std::string_view domain = "all", bool drive = false,
                                     bool amplifier = false) const;
