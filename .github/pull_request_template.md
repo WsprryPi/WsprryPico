@@ -4,7 +4,7 @@
 
 ## Validation
 
-<!-- List relevant checks and results. Separate host/mock, target and RF evidence.
+<!-- List relevant checks and results. Separate host/mock, target, and RF evidence.
 State skipped checks and material limitations. -->
 
 ## Compatibility and documentation

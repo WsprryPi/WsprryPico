@@ -8,7 +8,7 @@ Existing member authentication and Host/Origin/content-type checks apply.
 
 - `GET /api/control/v1/pins`: `{choices, active}`. Choices include eligible GP numbers, indicator selections, adapter support, and fixed pairs with stable IDs 0–11 in the contract table order. Active is the boot-applied plan.
 - `POST /api/control/v1/pins/validate`: review the complete candidate below. No persistence, revision change, GPIO access, or engine change occurs. It returns `valid`, `error`, `role`, `owner`, `gp`, partial ownership information, pair availability, `operational_supported`, and `applied:false`. Malformed schema returns HTTP 400; a well-formed conflicting plan returns HTTP 200 with `valid:false`.
-- `PUT /api/control/v1/config`: the existing full configuration accepts optional `pins`. This mutation requires If-Match and idle/unowned/nonfaulted state. Conflicts return HTTP 400 with role/owner/pin information. Eligible but unimplemented adapters return `unsupported_pin_adapter`. Other invalid configuration remains `invalid_config`. Failed validation preserves the old journal and revision.
+- `PUT /api/control/v1/config`: the existing full configuration accepts optional `pins`. This mutation requires If-Match and idle/unowned/nonfaulted state. Conflicts return HTTP 400 with role/owner/pin information. A valid pin plan with a nonempty `pins.lpf_gps` array returns `unsupported_pin_adapter`. Configure filter GPIOs or an I²C expander through the dedicated [LPF and band selector settings](lpf-band-selector.md). Other invalid configuration remains `invalid_config`. Failed validation preserves the old journal and revision.
 
 A complete pin plan uses Pico GP numbers, JSON null for unallocated resources, and one pair ID instead of independent SDA/SCL fields:
 

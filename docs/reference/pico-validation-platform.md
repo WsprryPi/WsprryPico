@@ -1,8 +1,8 @@
 # Pico Validation Platform
 
-The validation platform starts with a **Raspberry Pi Pico 2 W**, a runtime control button, an external transmit LED and a direct GPIO RF connection. A **QRP Labs Rev. 6 Si5351A synthesizer with a 25 MHz TCXO** and a **QRP Labs QLG3 GPS receiver** provide synthesizer output, GPS serial data and PPS connections for bench measurements.
+The validation platform starts with a **Raspberry Pi Pico 2 W**, a runtime control button, an external transmit LED, and a direct GPIO RF connection. A **QRP Labs Rev. 6 Si5351A synthesizer with a 25 MHz TCXO** and a **QRP Labs QLG3 GPS receiver** provide synthesizer output, GPS serial data, and PPS connections for bench measurements.
 
-WsprryPico supports many pin combinations for the configurable RF, button and external LED roles. The combination shown here was selected for easy, clearly identifiable **DuPont jumper connections** on the bench. It is not a preferred electrical arrangement or a recommendation for a printed circuit board layout. A PCB design needs its own pin selection, routing, grounding and RF layout review. Alternative assignments must respect the available GPIOs, exclusive pin roles and any peripheral mapping requirements; the module connections below record this harness's specific assignments.
+WsprryPico supports many pin combinations for the configurable RF, button, and external LED roles. The combination shown here was selected for easy, clearly identifiable **DuPont jumper connections** on the bench. It is not a preferred electrical arrangement or a recommendation for a printed circuit board layout. A PCB design needs its own pin selection, routing, grounding, and RF layout review. Alternative assignments must respect the available GPIOs, exclusive pin roles, and any peripheral mapping requirements; the module connections below record this harness's specific assignments.
 
 Disconnect USB and any other power before changing wiring. GPIO names such as **GP2** and physical header numbers such as **pin 4** are different numbering systems. Each GPIO must have one exclusive role. Match the pin assignments in the loaded test software to the physical wiring before applying power.
 
@@ -18,7 +18,7 @@ The QRP Labs components are available from **Hans Summers' [QRP Labs store](http
 | QRP Labs 25 MHz TCXO | Fitted to the Si5351 board instead of the standard crystal | [25 MHz TCXO module](http://shop.qrp-labs.com/tcxo?search=TCXO) |
 | Normally open momentary push button | Runtime switch between GP14 (physical pin 19) and GND (physical pin 18) | [Buttons used in this platform](https://www.amazon.com/dp/B01J9KO7DC) |
 | External LED with built-in resistor | Active-high indicator on GP17; no separate series resistor required | [LEDs used in this platform](https://www.amazon.com/dp/B087TNB45V) |
-| DuPont-to-BNC lead | BNC center contact to GP2, shield to GND; measurement path includes a suitable load, attenuation and filtering | [Leads used in this platform](https://www.amazon.com/dp/B09VBC7611) |
+| DuPont-to-BNC lead | BNC center contact to GP2, shield to GND; measurement path includes a suitable load, attenuation, and filtering | [Leads used in this platform](https://www.amazon.com/dp/B09VBC7611) |
 | Connecting leads | DuPont jumpers, including a joined supply lead for GPS VDD and VBAT | Suitable leads for the fitted headers |
 
 The fitted synthesizer is a **Rev. 6 board**. The **Rev. 5 documentation remains applicable** to its connections and supply arrangement, and the wiring illustrations retain that reference artwork. Check the supplied PCB revision before applying this wiring to another module. The 25 MHz TCXO differs from the kit's standard 27 MHz crystal, so the synthesizer configuration must use the actual reference frequency. See the [QRP Labs synthesizer information](https://qrp-labs.com/synth.html) and [Rev. 5 assembly manual](https://qrp-labs.com/images/synth/synth_assembly5.pdf).
@@ -67,13 +67,13 @@ Both module drawings use the **flipped underside view**, with **USB at the top**
 
 Disconnect USB and other power before changing connections. On the left header, counting from the USB end, the first five pins are **40 VBUS**, **39 VSYS**, **38 GND**, **37 3V3_EN**, and **36 3V3 OUT**. The GPS supply belongs on **pin 36**, the fifth position. **Pin 37 is regulator enable, not a power output**; loading it can reset or shut down the Pico.
 
-The **Si5351 connection group** uses VBUS, GND, GP4, GP5 and GP7. The **GPS connection group** uses 3V3 OUT, GND, GP1 and GP3. Reserve only the GPIOs required by the fitted modules and avoid assigning another role to those pins. Base button, direct RF and LED wiring is shown separately under [Base Configuration](#base-configuration).
+The **Si5351 connection group** uses VBUS, GND, GP4, GP5, and GP7. The **GPS connection group** uses 3V3 OUT, GND, GP1, and GP3. Reserve only the GPIOs required by the fitted modules and avoid assigning another role to those pins. Base button, direct RF, and LED wiring is shown separately under [Base Configuration](#base-configuration).
 
 ## Si5351 Configuration
 
 This optional connection group can be fitted with or without the GPS receiver.
 
-![Flipped Pico 2 W header showing only Si5351 VBUS, ground, I²C and CLK2 feedback connections](../_static/images/wiring/pico2w-si5351-flipped-wiring.svg)
+![Flipped Pico 2 W header showing only Si5351 VBUS, ground, I²C, and CLK2 feedback connections](../_static/images/wiring/pico2w-si5351-flipped-wiring.svg)
 
 Module pin numbers in this table refer to the **QRP Labs board header**, not the Si5351 chip pins.
 
@@ -89,15 +89,15 @@ Module pin numbers in this table refer to the **QRP Labs board header**, not the
 | 19 | CLK2 | Pico GP7 feedback input | 10 |
 | 20 | CLK1 | Unused | — |
 
-![Rev. 5 reference artwork showing the Rev. 6 platform wiring: VBUS, ground, I²C, CLK0 RF output and GP7 feedback, with module pin 11 unconnected](../_static/images/wiring/qrp-labs-si5351-pico2w-wiring.png)
+![Rev. 5 reference artwork showing the Rev. 6 platform wiring: VBUS, ground, I²C, CLK0 RF output, and GP7 feedback, with module pin 11 unconnected](../_static/images/wiring/qrp-labs-si5351-pico2w-wiring.png)
 
 *QRP Labs board artwork used with permission from Hans Summers, QRP Labs. Wiring annotations added by WsprryPico.*
 
 The module's onboard regulator converts the 5 V supply on pin 10 to approximately 3.3 V for the synthesizer and fitted TCXO. **Pin 11 is the supply for the I²C level-converter pull-up resistors**, rather than the synthesizer's main power input. These functions are described separately in the [Rev. 5 manual, pages 1–2](https://qrp-labs.com/images/synth/synth_assembly5.pdf).
 
-The synthesizer uses I²C address `0x60`. Module pin 11 is unconnected in this harness, so it does not supply the module's I²C pull-up resistors. The bench arrangement relies on Pico internal pull-ups on GP4 and GP5, with a 100 kHz bus. Check bus voltage levels and rise times when changing cable length, bus speed or module assembly.
+The synthesizer uses I²C address `0x60`. Module pin 11 is unconnected in this harness, so it does not supply the module's I²C pull-up resistors. The bench arrangement relies on Pico internal pull-ups on GP4 and GP5, with a 100 kHz bus. Check bus voltage levels and rise times when changing cable length, bus speed, or module assembly.
 
-CLK0 is the RF connection; SDA and SCL carry control data. At the CLK0 SMA connector, the center contact carries RF and the shell is ground. Use an appropriate load, attenuation and filtering for the measurement path. CLK2 feeds GP7 as a separate measurement input; it is not connected to the GPS PPS input.
+CLK0 is the RF connection; SDA and SCL carry control data. At the CLK0 SMA connector, the center contact carries RF and the shell is ground. Use an appropriate load, attenuation, and filtering for the measurement path. CLK2 feeds GP7 as a separate measurement input; it is not connected to the GPS PPS input.
 
 Conducted Si5351 validation connects CLK0 and the GPSDO reference to a combiner, followed by a path providing 60 dB attenuation to the SDR. No antenna is connected. This arrangement uses the Si5351 RF output, with CLK2 still connected to GP7 for loopback; GP2 is the separate direct GPIO RF connection and carries neither GPS nor Si5351 control signals. Combined-reference tests use 160 m through 4 m.
 
@@ -105,7 +105,7 @@ Conducted Si5351 validation connects CLK0 and the GPSDO reference to a combiner,
 
 This optional connection group can be fitted with or without the Si5351 synthesizer.
 
-![Flipped Pico 2 W header showing only GPS 3.3 V supply, ground, serial TX to Pico RX and PPS connections](../_static/images/wiring/pico2w-gps-flipped-wiring.svg)
+![Flipped Pico 2 W header showing only GPS 3.3 V supply, ground, serial TX to Pico RX, and PPS connections](../_static/images/wiring/pico2w-gps-flipped-wiring.svg)
 
 | QLG3 connection | Harness wire | Pico connection | Physical Pico pin |
 | --- | --- | --- | --- |
@@ -119,7 +119,7 @@ The orange and red wires join into **one red lead at the Pico end**, supplying b
 
 The QLG3 five-pin header has no GPS RX input, so no connection to Pico GP0 is needed. PPS supplies a second boundary; the serial data supplies the associated UTC information.
 
-![QLG3 connector with VDD, VBAT, PPS, GPS TX and ground labeled in the supplied board orientation](../_static/images/wiring/qrp-labs-qlg3-pico2w-wiring.png)
+![QLG3 connector with VDD, VBAT, PPS, GPS TX, and ground labeled in the supplied board orientation](../_static/images/wiring/qrp-labs-qlg3-pico2w-wiring.png)
 
 *QRP Labs board artwork used with permission from Hans Summers, QRP Labs. Wiring annotations added by WsprryPico.*
 
@@ -127,6 +127,6 @@ The [QLG3 module information](https://qrp-labs.com/qlg3) specifies a regulated 3
 
 ## Drawing credits
 
-The base, GPS and Si5351 Pico diagrams incorporate the underside artwork from [Gadgetoid's Pico 2 W pinout](https://pico2w.pinout.xyz/), copyright 2024 Gadgetoid (Phil Howard), under the MIT license. Its [retained license notice](../_static/images/wiring/pico2w-pinout-LICENSE.txt) accompanies the adapted SVG. Pin labels and wiring annotations are project additions.
+The base, GPS, and Si5351 Pico diagrams incorporate the underside artwork from [Gadgetoid's Pico 2 W pinout](https://pico2w.pinout.xyz/), copyright 2024 Gadgetoid (Phil Howard), under the MIT license. Its [retained license notice](../_static/images/wiring/pico2w-pinout-LICENSE.txt) accompanies the adapted SVG. Pin labels and wiring annotations are project additions.
 
 The QLG3 and Si5351 illustrations annotate QRP Labs board artwork used with permission from Hans Summers, QRP Labs. Original artwork and product names retain their respective ownership; these annotations do not relicense them as original MIT project code.

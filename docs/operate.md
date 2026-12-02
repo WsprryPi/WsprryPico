@@ -92,8 +92,7 @@ Switching modes keeps the raw frequency, shift, message, and timing entries whil
 
 **Repeat count** is the number of message copies within one complete job (1–512). **Gap between repeats (seconds)** is separate from the timing multipliers and must be positive when sending more than one copy. Read the calculated preview after editing. The complete job, including repeats and gaps, must fit the reported duration and event limits. Correct invalid entries before selecting **Save and start schedule**. The schedule repeats the whole job at its start-to-start interval.
 
-(prepared-job-files)=
-(repeat-a-message-on-a-schedule)=
+(prepared-job-files)= (repeat-a-message-on-a-schedule)=
 ### Repeat a message on a schedule
 
 The complete message is saved for automatic transmission with the browser closed. Set **Start time (UTC)** as the first start and **Repeat interval (minutes)** from 1 to 1440. The interval is measured from one planned start to the next, including across midnight; it is not a delay after completion. For example, a first start of 12:05 UTC and a 20-minute interval gives 12:05, 12:25, and 12:45 UTC. **Repeat count** still controls copies inside each complete transmission.

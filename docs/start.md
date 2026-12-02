@@ -10,7 +10,7 @@ The Pico provides direct GPIO RF output and an onboard transmit LED. An external
 
 The [Pico Validation Platform — Base Configuration](reference/pico-validation-platform.md#base-configuration) provides the wiring diagram, physical header pin numbers, button connection, external LED circuit and settings, and RF connector wiring. It uses GP15 for the optional external LED. Disconnect all power before changing wiring, and check the active assignments first; each GPIO can serve only one role.
 
-**The RF output is unfiltered.** Choose filtering, attenuation and a load suitable for the operating frequency and measurement equipment. Read [RF output and band limits](reference/output.md) before connecting an antenna. The WSPR power setting does not measure or limit GPIO output power.
+**The RF output is unfiltered.** Choose filtering, attenuation, and a load suitable for the operating frequency and measurement equipment. Read [RF output and band limits](reference/output.md) before connecting an antenna. The WSPR power setting does not measure or limit GPIO output power.
 
 ## Choose how to operate
 

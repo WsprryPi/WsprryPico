@@ -15,7 +15,7 @@ max(qualified host error before sample, after response, after ACK)
 + unchanged 100000 ns processing/drift margin
 ```
 
-Clock-step, total exchange-age, overflow, leap, qualification, identity, deadline, and one-use sample checks remain. Pico still ages error from its actual monotonic capture at the existing 50 ppm rate, including ACK/submission time and time before job admission. RF workspace, foreground service budgets, source-age expiry and local execution remain independent of the informational UTC uncertainty policy.
+Clock-step, total exchange-age, overflow, leap, qualification, identity, deadline, and one-use sample checks remain. Pico still ages error from its actual monotonic capture at the existing 50 ppm rate, including ACK/submission time and time before job admission. RF workspace, foreground service budgets, source-age expiry, and local execution remain independent of the informational UTC uncertainty policy.
 
 Runtime observations expose host uncertainty, sample round trip, midpoint radius, total and post-ACK clock discrepancy, processing margin, and ACK duration. This separates the causes without claiming stronger clock quality.
 

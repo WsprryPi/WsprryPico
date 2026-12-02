@@ -108,11 +108,11 @@ The thirteen native-browser command contexts are frequency, first-use, session-t
 | Sections, consumer | consumer-lan | Shipped assets, help/popups, keyboard/focus, files/History, lock/logout, RF/GPS controls, captures |
 | Sections, engineering | engineering | Separate command/browser/journal; certificate authority, help, Si5351/GPS controls |
 | Sections, field opt-in | consumer-ap | Preserve AP port/authority and field-clock/settings checks; no hardware execution |
-| Message-frequency | consumer-lan and engineering | One invocation, two sequential browsers, independent profiles, both schedule/control surfaces and captures |
+| Message-frequency | consumer-lan and engineering | One invocation, two sequential browsers, independent profiles, both schedule/control surfaces, and captures |
 | Recovery | direct production fixture | One browser, three isolated browser contexts; drafts, foreign-client saves, lost replies, session limits, recovery/retirement |
 | Hostname | direct A/B fixtures | Two device tabs, reboot, identity, pending cancellation, long names, wrong-device refusal, captures |
-| Organization | direct A/B and replacement fixtures | Two device tabs, commissioning/recovery, replacement/reboot, lost replies, navigation and optional axe/captures |
-| WSPR | direct fixtures and replacement | Shipped bundle, Type 2/3, station/profile revisions, saved/applied distinctions and captures |
+| Organization | direct A/B and replacement fixtures | Two device tabs, commissioning/recovery, replacement/reboot, lost replies, navigation, and optional axe/captures |
+| WSPR | direct fixtures and replacement | Shipped bundle, Type 2/3, station/profile revisions, saved/applied distinctions, and captures |
 | Progress | direct fixtures and replacement | Consumer/engineering routes, held/lost replies, partial/null fields, stale/future schemas, optional axe/captures |
 | Operator cleanup | direct session fixture and source/shipped assets | Preserve intentional source HTML plus minified script/bundle path, status, filters, grids, GPIO, uncertainty/recovery, captures |
 

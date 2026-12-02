@@ -20,7 +20,7 @@ The field-access security and recovery policy is defined separately by the [engi
 
 ### Raspberry Pi or Linux with BlueZ
 
-The native client is `scripts/wsprrypico_ble.py`. Its operator guide is [Raspberry Pi/Linux BLE local control](../development/raspberry-pi-ble-client.md). Its identity, authorization, status, Identify, time and profile-application paths implement the frozen source contract. Profile application re-prompts for the current local password, performs bound `profile_step_up`, waits for required USB-local confirmation, and reuses the bound request ID for `apply`. It selects an exact Bluetooth address, verifies the full device ID, and does not set the BlueZ `Trusted` property. General phone/physical interoperability is not established by source conformance.
+The native client is `scripts/wsprrypico_ble.py`. Its operator guide is [Raspberry Pi/Linux BLE local control](../development/raspberry-pi-ble-client.md). Its identity, authorization, status, Identify, time, and profile-application paths implement the frozen source contract. Profile application re-prompts for the current local password, performs bound `profile_step_up`, waits for required USB-local confirmation, and reuses the bound request ID for `apply`. It selects an exact Bluetooth address, verifies the full device ID, and does not set the BlueZ `Trusted` property. General phone/physical interoperability is not established by source conformance.
 
 ### Generic GATT tools
 

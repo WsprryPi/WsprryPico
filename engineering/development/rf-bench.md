@@ -34,7 +34,7 @@ Wire commands are newline-delimited `INFO`, `CAPS`, `STATUS`, `STOP`, `BOOTSEL`,
 
 ## Encoded WSPR
 
-The portable `encoding::wspr_type1` encoder accepts uppercase ordinary Type 1 callsigns (3–6 characters, with the digit normalized to position three), exactly four locator characters (`AA00`–`RR99`), and the standard powers 0–60 dBm ending in 0, 3, or 7. Unsupported inputs are rejected; Types 2/3, slashes, six-character locators, and lowercase normalization are not implemented. The power is a message field, not a measurement or adjustment of GPIO output power.
+The portable `encoding::wspr_type1` encoder accepts uppercase ordinary Type 1 callsigns (3–6 characters, with the digit normalized to position three), exactly four locator characters (`AA00`–`RR99`), and the standard powers 0–60 dBm ending in 0, 3, or 7. The bench command rejects compound callsigns, six-character locators, and lowercase input. The [standalone WSPR planner](wspr-planning.md) supports Type 2 and Type 3 frames. The power is a message field, not a measurement or adjustment of GPIO output power.
 
 `WSPR <call> <grid> <dbm> <delay_ms>` prepares all 162 symbols before local launch. The host action is `wspr --call AA0NT --grid EM18 --dbm 20`, using the same identity/output arguments shown above. `FRAME <delay_ms>` remains the synthetic cycle4 workload. Both last 110.592 seconds and use the existing STOP, disconnect, and error recovery paths. `CAPS` advertises `wspr: "type1"`.
 

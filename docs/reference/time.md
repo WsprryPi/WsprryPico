@@ -53,9 +53,9 @@ GPS/PPS can measure the Pico oscillator, while PPS plus CLK2 loopback measures t
 
 ## GPS/PPS validation scope
 
-Conducted checks on the validation platform exercised Si5351 CLK0 output with CLK2 loopback, GPS-only startup without NTP, correction behavior and a complete paired WSPR transmission. They do not establish calibrated absolute RF launch timing or consistently improved absolute carrier accuracy.
+Conducted checks on the validation platform exercised Si5351 CLK0 output with CLK2 loopback, GPS-only startup without NTP, correction behavior, and a complete paired WSPR transmission. They do not establish calibrated absolute RF launch timing or consistently improved absolute carrier accuracy.
 
-GP2 is the separate direct GPIO RF output. GPS/PPS automatic correction improved its measured carrier accuracy at the selected 160 m, 60 m and 10 m test points in two off/on comparisons per point. Si5351 correction did not show consistent improvement across both comparisons. Check carrier accuracy for the hardware and settings in use; automatic correction does not guarantee that every oscillator becomes more accurate. Launch timing is accepted for the intended operating needs, with roughly one second early or late acceptable; this is not a precision UTC timing guarantee. PPS remained connected. Loss and reacquisition are covered by software checks; physically removing the PPS wire is outside the selected test scope.
+GP2 is the separate direct GPIO RF output. GPS/PPS automatic correction improved its measured carrier accuracy at the selected 160 m, 60 m, and 10 m test points in two off/on comparisons per point. Si5351 correction did not show consistent improvement across both comparisons. Check carrier accuracy for the hardware and settings in use; automatic correction does not guarantee that every oscillator becomes more accurate. Launch timing is accepted for the intended operating needs, with roughly one second early or late acceptable; this is not a precision UTC timing guarantee. PPS remained connected. Loss and reacquisition are covered by software checks; physically removing the PPS wire is outside the selected test scope.
 
 ### Measured carrier-error examples
 
@@ -72,11 +72,11 @@ These examples show why measuring before and after enabling automatic correction
 | GP2 | 60 m | −6.058 to −5.826<br>(−1.1289 to −1.0856) | −0.780 to −0.195<br>(−0.1454 to −0.0363) | ±0.20<br>(±0.0373) |
 | GP2 | 10 m | −31.921 to −30.888<br>(−1.1349 to −1.0982) | −0.537 to +1.000<br>(−0.0191 to +0.0355) | ±0.83<br>(±0.0293) |
 
-The last column gives the largest declared measurement allowance across the four measurements in each row, rounded outward separately in Hz and PPM. It includes the GPSDO reference, SDR sample-rate and frequency-estimation allowances. The ranges show variation between repeats; they are not uncertainty bounds. These are results for the tested hardware and settings, not guaranteed errors for other boards.
+The last column gives the largest declared measurement allowance across the four measurements in each row, rounded outward separately in Hz and PPM. It includes the GPSDO reference, SDR sample-rate, and frequency-estimation allowances. The ranges show variation between repeats; they are not uncertainty bounds. These are results for the tested hardware and settings, not guaranteed errors for other boards.
 
 GP2 improved beyond the measurement allowances on all three bands in both repeats.
 
-The Si5351 we tested was already close to the correct frequency. Automatic correction sometimes helped and sometimes made the error worse. The results varied too much, and the remaining errors were too small to measure precisely enough, to show a consistent benefit.
+The tested Si5351 was already close to the correct frequency. Automatic correction sometimes helped and sometimes made the error worse. The results varied too much, and the remaining errors were too small to measure precisely enough, to show a consistent benefit.
 
 Measure the carrier before and after enabling automatic correction. If it doesn’t help, leave it off or use a measured manual adjustment.
 
@@ -84,9 +84,9 @@ Measure the carrier before and after enabling automatic correction. If it doesn�
 
 With a supported Si5351 module and its loopback connected, **Trust local reference for Pico rate** can reduce timer drift after your phone supplies UTC through the authenticated Pico AP page. The phone supplies the date and time; the loopback helps maintain the clock rate. Configure its wiring and a known oscillator uncertainty in [Si5351 output settings](../configure.md#si5351-output-settings).
 
-Reference hardware, its uncertainty allowance and hardware qualification are local operator decisions. The displayed uncertainty applies the configured reference allowance and software drift assumptions; shared bench results do not certify an oscillator or guarantee absolute UTC accuracy.
+Reference hardware, its uncertainty allowance, and hardware qualification are local operator decisions. The displayed uncertainty applies the configured reference allowance and software drift assumptions; shared bench results do not certify an oscillator or guarantee absolute UTC accuracy.
 
-Loopback readings do not refresh the phone sample. Browser time still expires after at most one hour. UTC uncertainty remains visible throughout that interval. A lost loopback retains the learned rate under conservative uncertainty growth; removing trusted use returns browser UTC to the uncorrected timer rate, while NTP UTC returns to its independent network-rate estimate. Neither change steps UTC. The initial phone-clock error remains. The displayed bound includes the reference allowance, capture error and conservative Pico drift; a more accurate reference does not erase the error already accumulated. This does not provide GPS timing or calibrate RF frequency.
+Loopback readings do not refresh the phone sample. Browser time still expires after at most one hour. UTC uncertainty remains visible throughout that interval. A lost loopback retains the learned rate under conservative uncertainty growth; removing trusted use returns browser UTC to the uncorrected timer rate, while NTP UTC returns to its independent network-rate estimate. Neither change steps UTC. The initial phone-clock error remains. The displayed bound includes the reference allowance, capture error, and conservative Pico drift; a more accurate reference does not erase the error already accumulated. This does not provide GPS timing or calibrate RF frequency.
 
 (manual-frequency-correction)=
 ## Manual frequency correction

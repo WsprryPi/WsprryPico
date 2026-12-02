@@ -13,7 +13,7 @@ Use one control document with two areas and same-document History navigation. `/
 | Station Control | Message, mode, frequency and shift, dot length, repeats and gaps, timing, start and end, preview, and saved schedule status | Save and start schedule updates the native message schedule |
 | Wi-Fi/Host | SSID, new password/visibility, time server | Consumer authenticated transactional wrapper or engineering configuration; no duplicate read-only inputs |
 | Wi-Fi/Host | Saved/active/default hostname, Save/default/review, restart/cancel/countdown/continuation, explicit restart continuation | Existing hostname/restart/network adapters; engineering name remains credential-bound |
-| Wi-Fi/Host | Advanced: Recovery and reset button, provisioning/user-wipe warnings, two acknowledgments, exact phrase and Cancel | Authenticated Recovery/1 wrapper on consumer station/AP; public recovery remains AP-only |
+| Wi-Fi/Host | Advanced: Recovery and reset button, provisioning/user-wipe warnings, two acknowledgments, exact phrase, and Cancel | Authenticated Recovery/1 wrapper on consumer station/AP; public recovery remains AP-only |
 | AP commissioning | Wi-Fi credentials and time server, optional station identity, Identify, trial and save results, recovery, and offline guidance | AP-only setup and recovery transactions. A committed Wi-Fi-only profile can authenticate before station setup |
 
 Disclosure headings name their control groups through `aria-labelledby` where a separate legend would repeat the same title: Radio pins, both profile-specific Wi-Fi editors, Pico password, and USB logging. Distinct subgroup legends such as Station identity, Amplifier control, and LPF / band selector remain visible.

@@ -33,7 +33,7 @@ Pending transmit-indicator readiness normally schedules a hundred-microsecond re
 
 The supplied clock needs an allocation-free, bounded, IRQ-safe snapshot on the owning core. The prelaunch guard cannot block on transport or use unsynchronized state from another core. Once running, the waveform continues on its selected monotonic timeline.
 
-The SDK timer resolves microseconds. This driver rejects non-microsecond-aligned start epochs. The final software check observes that timer; instruction latency between the check and the actual pin transition is unmeasured. It does not establish nanosecond-exact launch or general timing conformance. The elapsed time between the final clock guard and physical output has not been independently bounded and must be included in any future clock uncertainty budget.
+The SDK timer resolves microseconds. This driver rejects non-microsecond-aligned start epochs. The final software check observes that timer; instruction latency between the check and the actual pin transition is unmeasured. It does not establish nanosecond-exact launch or general timing conformance. The [conducted launch measurements](gps-pps-validation.md) met the roughly one-second operating goal. A tighter uncertainty budget would require an independent bound on the interval from the final clock check to the pin transition.
 
 ## Deterministic validation
 
