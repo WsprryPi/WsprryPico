@@ -5,7 +5,7 @@ Use this checklist to verify Wi-Fi-only access, a separate Pico password, and se
 ## 1. Prepare the Mac or Raspberry Pi
 
 - [ ] Use native macOS or Linux with Python 3.10 or newer, curl, and USB access for the ordinary user account. A Raspberry Pi running 64-bit Raspberry Pi OS supports the installer's managed picotool download; other Linux architectures need an existing compatible USB-enabled picotool.
-- [ ] Connect the Pico to that computer with a USB data cable. Close other programs using its serial ports and stop any owning controller from reconnecting during the test. If WsprryPi runs on this USB host, follow [Standalone installer on a WsprryPi host](../../docs/wsprrypi.md#standalone-installer-on-a-wsprrypi-host) to pause and later restore its service.
+- [ ] Connect the Pico to that computer with a USB data cable. Close other programs using its serial ports and stop any owning controller from reconnecting during the test. If WsprryPi runs on this USB host, follow [Standalone installer on a WsprryPi host](https://wsprrypico.readthedocs.io/en/devel/wsprrypi.html#standalone-installer-on-a-wsprrypi-host) to pause and later restore its service.
 - [ ] Have a Wi-Fi-capable computer or phone for the browser checks. A headless Pi can handle USB while a phone handles Wi-Fi. Keep the Pi on Ethernet when continuous SSH access is needed; switching its only Wi-Fi connection can disconnect SSH.
 - [ ] Use a fresh private browser window and close old Pico tabs so previous drafts or connection receipts do not affect the factory-new pass. Keep the same window open while any save is awaiting confirmation.
 - [ ] While the host still has Internet access, verify the published devel image with the plan command below. Record its returned `version`, `source`, and UF2 SHA-256, plus the host OS and browser/version. Confirm the source implements the behavior under test. A missing download or a failed plan is not a usable test image. Keep passwords out of the test record.
@@ -36,7 +36,7 @@ bash scripts/install_usb.sh install --branch devel --version FIRMWARE_VERSION \
   --device USB_SERIAL --board pico2_w --yes
 ```
 
-- [ ] Wait for the installer's verified completion and running-firmware identity. A recovery prompt or uncertain result must be resolved with its printed continuation before starting the access checks. Use [USB INFO](../../docs/usb.md#read-the-address-and-web-service-status) to record the actual `firmware`, `revision`, and full `device_id`. Confirm that the firmware is the intended test build before judging the results below.
+- [ ] Wait for the installer's verified completion and running-firmware identity. A recovery prompt or uncertain result must be resolved with its printed continuation before starting the access checks. Use [USB INFO](https://wsprrypico.readthedocs.io/en/devel/usb.html#read-the-address-and-web-service-status) to record the actual `firmware`, `revision`, and full `device_id`. Confirm that the firmware is the intended test build before judging the results below.
 
 ## 3. Check the empty Pico and connected-client retention
 
@@ -65,7 +65,7 @@ bash scripts/install_usb.sh install --branch devel --version FIRMWARE_VERSION \
 
 ## 6. Reopen setup Wi-Fi on the configured Pico
 
-Use the verified USB Console on either host. Discovery identifies Console under port role `"0"`. Application firmware assigns role `"2"` to Reserved, `"4"` to Management, and `"6"` to Logging. Follow [USB Console instructions](../../docs/usb.md#find-and-open-the-console-on-macos-or-linux), with DTR enabled and LF/newline command endings. In `screen`, send each command with **Ctrl+J**. Exit with **Ctrl+A**, then **backslash**, then **y**.
+Use the verified USB Console on either host. Discovery identifies Console under port role `"0"`. Application firmware assigns role `"2"` to Reserved, `"4"` to Management, and `"6"` to Logging. Follow [USB Console instructions](https://wsprrypico.readthedocs.io/en/devel/usb.html#find-and-open-the-console-on-macos-or-linux), with DTR enabled and LF/newline command endings. In `screen`, send each command with **Ctrl+J**. Exit with **Ctrl+A**, then **backslash**, then **y**.
 
 ```text
 INFO
@@ -83,7 +83,7 @@ ACCESS SOFTAP YOUR_FULL_DEVICE_ID
 
 - [ ] On the home-network page, sign in with the separate Pico password. Select **Wi-Fi/Host → Pico password → Use Wi-Fi password as Pico password**. Expect confirmation and sign-out.
 - [ ] The separate password must fail, and the Wi-Fi password **currently saved on the Pico** must succeed. If the network changed, use the new network's password. Confirm the setting reports the Wi-Fi default.
-- [ ] Power-cycle and confirm the default login still works, with station information empty and schedules disabled. Close the serial terminal and unused browser tabs when finished. If WsprryPi was paused, restore its service using the same [standalone-installer procedure](../../docs/wsprrypi.md#standalone-installer-on-a-wsprrypi-host).
+- [ ] Power-cycle and confirm the default login still works, with station information empty and schedules disabled. Close the serial terminal and unused browser tabs when finished. If WsprryPi was paused, restore its service using the same [standalone-installer procedure](https://wsprrypico.readthedocs.io/en/devel/wsprrypi.html#standalone-installer-on-a-wsprrypi-host).
 
 ## Additional timing checks
 
@@ -92,4 +92,4 @@ ACCESS SOFTAP YOUR_FULL_DEVICE_ID
 
 ## Record a failure
 
-Record the failed checkbox, host and browser versions, USB serial, full device ID, firmware/revision and UF2 hash, exact URL or Console command, exact error, and timestamps for timed checks. Distinguish an expired browser login from a lost Wi-Fi association. Save relevant INFO fields and screenshots without passwords. A lost save reply is unconfirmed; read back the result or follow [Pico password save recovery](../../docs/maintain.md#change-the-pico-password) before another explicit save. Leave physical results marked unverified until this checklist has actually run on the identified Pico.
+Record the failed checkbox, host and browser versions, USB serial, full device ID, firmware/revision and UF2 hash, exact URL or Console command, exact error, and timestamps for timed checks. Distinguish an expired browser login from a lost Wi-Fi association. Save relevant INFO fields and screenshots without passwords. A lost save reply is unconfirmed; read back the result or follow [Pico password save recovery](https://wsprrypico.readthedocs.io/en/devel/maintain.html#change-the-pico-password) before another explicit save. Leave physical results marked unverified until this checklist has actually run on the identified Pico.

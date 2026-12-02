@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Validate maintained Markdown targets and the built operator site's links.
 
-Run with docs/.venv/bin/python after a strict Sphinx HTML build.
+Run with the sibling handbook’s docs/.venv/bin/python after a strict Sphinx HTML build.
 Historical source-coordinate text and external links are not rewritten here.
 """
 from html.parser import HTMLParser
@@ -68,7 +68,7 @@ def main():
                     errors.append(f"{source.relative_to(ROOT)}: missing {reference}")
                 elif target.fragment and path.suffix == ".md" and unquote(target.fragment) not in markdown_ids(path):
                     errors.append(f"{source.relative_to(ROOT)}: missing anchor {reference}")
-    built = ROOT / "docs/_build/html"
+    built = ROOT.parent / "WsprryPico-Docs/docs/_build/html"
     pages = {p.resolve(): HTML(p.read_text()) for p in built.rglob("*.html")}
     for path, page in pages.items():
         for reference in page.links:
@@ -80,11 +80,11 @@ def main():
                 destination /= "index.html"
             checked += 1
             if not destination.exists():
-                errors.append(f"{path.relative_to(ROOT)}: missing {reference}")
+                errors.append(f"{path.relative_to(built)}: missing {reference}")
             elif target.fragment and destination in pages and unquote(target.fragment) not in pages[destination].ids:
                 # The accessibility script creates this skip target after load.
                 if target.fragment != "main-content":
-                    errors.append(f"{path.relative_to(ROOT)}: missing anchor {reference}")
+                    errors.append(f"{path.relative_to(built)}: missing anchor {reference}")
     if not pages:
         errors.append("No built HTML; build the operator manual first")
     # Firmware URLs are external to the device but owned by this manual. Check

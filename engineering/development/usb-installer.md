@@ -4,7 +4,7 @@ The shared installer is `scripts/usb_installer.py` (version 0.2.0). It runs with
 
 ## Operator instructions
 
-The canonical [installation/update guide](../../docs/install.md) and [recovery/erase guide](../../docs/maintain.md#recovery-and-reset) describe current operator actions. This document retains installer contracts, implementation boundaries, and physical acceptance scope.
+The canonical [installation/update guide](https://wsprrypico.readthedocs.io/en/devel/install.html) and [recovery/erase guide](https://wsprrypico.readthedocs.io/en/devel/maintain.html#recovery-and-reset) describe current operator actions. This document retains installer contracts, implementation boundaries, and physical acceptance scope.
 
 ## Full flash erase contract
 
@@ -61,9 +61,9 @@ Programming accepts **picotool 2.3 or newer within the 2.x series**, including t
 
 Discovery binds USB serial and physical parent. Application CDC roles are Console interface 0, Reserved interfaces 2/3, Management interface 4, and Logging interface 6; RFBench alone retains its diagnostic Commands exception. The installer uses the dedicated Console and Management roles; macOS places serial clients under their paired data interfaces. Tty suffixes are not roles. BOOTSEL identifies RP2350, so `--board pico2_w` explicitly confirms the board's wireless hardware. Re-enumeration must retain the serial and physical port.
 
-Interactive device selection and initial BOOTSEL use are documented in the [operator guide](../../docs/install.md). The installer rechecks selected serial, mode, and port before creating a transaction and under the device lock. Only the selected Pico is programmed.
+Interactive device selection and initial BOOTSEL use are documented in the [operator guide](https://wsprrypico.readthedocs.io/en/devel/install.html). The installer rechecks selected serial, mode, and port before creating a transaction and under the device lock. Only the selected Pico is programmed.
 
-Install/upgrade mode admission precedes programming. A BOOTSEL upgrade accepts an explicitly identified installed bundle or retained same-board flash-verified upgrade as its baseline. With neither input it returns a device-mode refusal. Direct upgrades support matching current History storage layouts and write a separate private transaction. The [operator procedure](../../docs/install.md#direct-bootsel-upgrades) describes the checks and the settings evidence available with each baseline.
+Install/upgrade mode admission precedes programming. A BOOTSEL upgrade accepts an explicitly identified installed bundle or retained same-board flash-verified upgrade as its baseline. With neither input it returns a device-mode refusal. Direct upgrades support matching current History storage layouts and write a separate private transaction. The [operator procedure](https://wsprrypico.readthedocs.io/en/devel/install.html#direct-bootsel-upgrades) describes the checks and the settings evidence available with each baseline.
 
 The standalone entry renders progress and results for a terminal when both output streams are terminals. Imported calls, redirected standard output, and `--json-only` retain the single `wsprrypico-usb-result/1` JSON response. `--json-only` disables device-selection, tool-download, and cleanup questions and BOOTSEL guidance. Progress describes actual transaction stages; completion requires the existing flash and application checks. Preflight refusals do not create recovery work; cleanup independently checks all retained transaction records before removing a managed tool.
 
@@ -192,7 +192,7 @@ A cleanup failure adds `retention_warning` to the result. It does not replace a 
 
 ## Bootstrap and Pi access
 
-The bootstrap resolves its installer source revision once and retrieves the core and schema at that immutable revision. Firmware branch selection remains independent. Current invocation instructions live in the [operator installation guide](../../docs/install.md).
+The bootstrap resolves its installer source revision once and retrieves the core and schema at that immutable revision. Firmware branch selection remains independent. Current invocation instructions live in the [operator installation guide](https://wsprrypico.readthedocs.io/en/devel/install.html).
 
 WsprryPi's selected USB Pico controls call the identified deployed core. The adapter verifies an independently published compatible installer and its hashes; browser requests cannot supply commands, URLs, or local paths. Only the selected member is held, with a private persistent marker across service restart. The marker remains until core verification and Pi USB reconnection both succeed. Network-only selections do not offer a USB update. Local compilation remains an explicit host command.
 

@@ -185,7 +185,7 @@ Pico performs recurrence. Pi controls negotiate the same descriptor and validate
 
 ### Gray-line research and measurement limits
 
-The −6° to +6° default window is a propagation-planning choice, not a measured optimum. Morning and evening are independently configurable, and gray-line selection adds no band restriction beyond the selected engine and frequency policy. The [operator controls](../../docs/configure.md#gray-line-scheduling) describe how to use these settings.
+The −6° to +6° default window is a propagation-planning choice, not a measured optimum. Morning and evening are independently configurable, and gray-line selection adds no band restriction beyond the selected engine and frequency policy. The [operator controls](https://wsprrypico.readthedocs.io/en/devel/configure.html#gray-line-scheduling) describe how to use these settings.
 
 Gray-line opportunities arise because ionospheric absorption and refraction change differently around twilight. The absorbing D region weakens while higher regions can still support long-distance propagation. ARRL describes the phenomenon primarily in terms of twilight communication below 15 MHz. See the [ARRL Extra Class study guide](https://www.arrl.org/files/file/Extra%20Class%20License%20Manual/ECLM%2010th%20edition/Studyguide%20%20FINAL.pdf).
 

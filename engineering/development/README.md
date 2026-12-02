@@ -136,7 +136,7 @@ Inhibited diagnostics use `WSPRRY_PICO_JOURNAL_FAULT_STAGE`, `WSPRRY_PICO_JOURNA
 
 - [Portable core](portable-core.md), [Native execution](../protocol/Native-Execution.md), and [USB CDC roles](usb-cdc.md).
 - [USB installation and preserving upgrades](usb-installer.md).
-- [Erase and reinstall from a Raspberry Pi](../../docs/install.md#erase-and-reinstall-from-a-raspberry-pi), including BOOTSEL and flash_nuke without preinstalled Pico tools.
+- [Erase and reinstall from a Raspberry Pi](https://wsprrypico.readthedocs.io/en/devel/install.html#erase-and-reinstall-from-a-raspberry-pi), including BOOTSEL and flash_nuke without preinstalled Pico tools.
 - [Factory-new Wi-Fi, Pico password, and setup-network checklist](factory-new-access-checklist.md) for manual checks from a Mac or Raspberry Pi.
 - [USB management/time](../protocol/USB-Management.md), [Field-GATT/1](../protocol/Field-GATT.md), [Consumer-Radio/1](../protocol/Consumer-Radio-v1.md), and the [browser API](../browser-api.md).
 - [Standalone configuration, journals, and scheduling](standalone.md), [configuration updates](configuration-updates.md), [saved progress](saved-progress.md), and [USB local configuration](usb-local-configuration.md).
@@ -150,30 +150,14 @@ Inhibited diagnostics use `WSPRRY_PICO_JOURNAL_FAULT_STAGE`, `WSPRRY_PICO_JOURNA
 
 ## Operator manual and publication
 
-Current operator instructions are in [the Sphinx manual](../../docs/index.md). Only `docs/` is a Sphinx source tree; engineering contracts, schemas, and technical guides stay here and are excluded from public search.
+The [WsprryPico operator handbook](https://wsprrypico.readthedocs.io/en/devel/) is maintained in [WsprryPico-Docs](https://github.com/WsprryPi/WsprryPico-Docs). Build it in a sibling checkout using that repository’s README. Its tagged handbook builds check help links against the corresponding firmware.
 
-The recommended firmware version is defined once as `recommended_firmware_version` in `docs/conf.py`. After publishing a release, update that value to recommend it. The installation manual uses `@RECOMMENDED_FIRMWARE_VERSION@` in prose, release links, and commands; Sphinx resolves the token before parsing the page.
-
-Build with the project-local documentation environment:
+From the firmware repository, run these checks against the built sibling handbook after changing firmware help or engineering links:
 
 ```sh
-python3 -m venv docs/.venv
-docs/.venv/bin/python -m pip install -r docs/requirements.txt
-docs/.venv/bin/python -m sphinx -E -a -n -W --keep-going -b html docs docs/_build/html
+../WsprryPico-Docs/docs/.venv/bin/python scripts/check_documentation.py
+python3 tests/contextual_help_tests.py
 ```
-
-Run these commands from the repository root. After creating the local environment, `make -C docs html` uses that environment and enables warnings as errors. On Windows, create `docs\.venv` with `py -m venv docs\.venv`, install the same pinned requirements with `docs\.venv\Scripts\python -m pip install -r docs/requirements.txt`, then run `docs\make.bat html`.
-
-Validate the built site's local links and the image-loading policy with:
-
-```sh
-docs/.venv/bin/python scripts/check_documentation.py
-docs/.venv/bin/python tests/test_image_delivery.py
-```
-
-The shared scaffold follows WsprryPi-Docs `c0215b6d980ae809dfacdeb9d2ef557dfc71445e`: Sphinx/MyST/RTD navigation, logo/favicon, typography, search/code/table/footer styling, a native mobile menu button, and HTML image-delivery hints. Pico retains its operator-only navigation, version-selector contrast/label fixes, skip link, and touch targets. Pi-specific compatibility-table styles, unused autodoc/todo/viewcode extensions, the unused antenna asset, unpinned editor dependencies, and non-HTML export configuration are outside this scaffold. Its dependencies stay pinned in `docs/requirements.txt`. Attribution is in the [public credits](../../docs/reference/credits.md).
-
-The documentation dependencies do not install an SDK or toolchain. Current instructional screenshots remain under `docs/_static/images/`.
 
 The [UDP logging contract](udp-logging.md) defines the wire profile, independent settings, finite test resources, worker packaging, storage boundaries, and validation applicability. Physical logging evidence does not establish RF performance or lossless delivery.
 

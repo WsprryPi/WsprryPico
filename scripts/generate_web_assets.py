@@ -145,7 +145,7 @@ for name, text, marker in [
     if name != 'radio_js' and (name.endswith('_js') or name == 'js'):
         source += f'constexpr std::string_view {name}_parts[] = {{' + ', '.join(literal_names[name]) + '};\n'
 # One canonical binary asset shared by Sphinx and both firmware surfaces.
-icon = (root / 'docs/_static/favicon.ico').read_bytes()
+icon = (root / 'src/network/web/favicon.ico').read_bytes()
 if not icon.startswith(b'\x00\x00\x01\x00') or len(icon) >= 65536:
     raise ValueError('Invalid or oversized favicon')
 source += 'constexpr char favicon_bytes[] = "' + ''.join(f'\\x{byte:02x}' for byte in icon) + '";\n'

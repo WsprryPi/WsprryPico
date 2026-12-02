@@ -14,7 +14,7 @@ spec.loader.exec_module(help_check)
 class HelpLinks(unittest.TestCase):
     def test_shipped_destinations(self):
         for version in ('main', 'devel'):
-            help_check.validate(help_check.emitted_links(version), ROOT / 'docs/_build/html', version)
+            help_check.validate(help_check.emitted_links(version), ROOT.parent / 'WsprryPico-Docs/docs/_build/html', version)
 
     def test_inline_icons_in_every_source_page(self):
         # Page-level help must sit beside its heading; Manual remains readable.

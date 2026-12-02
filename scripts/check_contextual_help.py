@@ -78,7 +78,7 @@ def emitted_links(version="devel"):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--site', type=Path, default=ROOT / 'docs/_build/html')
+    parser.add_argument('--site', type=Path, default=ROOT.parent / 'WsprryPico-Docs/docs/_build/html')
     parser.add_argument('--live', action='store_true', help='Fetch published pages and check their actual IDs')
     parser.add_argument('--version', choices=('main', 'devel'), default='devel')
     args = parser.parse_args()

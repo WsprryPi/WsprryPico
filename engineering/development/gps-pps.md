@@ -4,7 +4,7 @@ Optional GPS reception supplies UTC observations, position, and oscillator measu
 
 ## Wiring and boot allocation
 
-The [validation platform](../../docs/reference/pico-validation-platform.md) connects receive-only QLG3 TX to GP1/UART0 RX at 9600 baud, PPS to GP3, and Si5351 CLK2 to the distinct input-only GP7 loopback. GP4/GP5 carry Si5351 control, and CLK0 carries its RF output. QLG3 VDD and VBAT use 3V3 OUT on physical pin 36; pin 37 is regulator enable. QLG3 has no receiver RX header. The runtime switch is GP14 to physical ground pin 18; the external LED is GP17 to physical ground pin 23.
+The [validation platform](https://wsprrypico.readthedocs.io/en/devel/reference/pico-validation-platform.html) connects receive-only QLG3 TX to GP1/UART0 RX at 9600 baud, PPS to GP3, and Si5351 CLK2 to the distinct input-only GP7 loopback. GP4/GP5 carry Si5351 control, and CLK0 carries its RF output. QLG3 VDD and VBAT use 3V3 OUT on physical pin 36; pin 37 is regulator enable. QLG3 has no receiver RX header. The runtime switch is GP14 to physical ground pin 18; the external LED is GP17 to physical ground pin 23.
 
 An absent or disabled GPS configuration initializes no GPS peripheral. Complete saved allocations reject collisions with direct RF, the runtime button, amplifier control, indicator, I²C, the Si5351 loopback/gate, and filter selectors before persistence. UART RX mappings are GP1/13/17 on UART0 and GP5/9/21 on UART1. Optional receiver-configuration TX must use the matching UART: GP0/12/16/28 or GP4/8/20 respectively. QLG3 refuses TX. The E108/GK9501 profile can send the documented finite `PGKC161,1,100,1000` command only when TX is explicitly connected. A failed command relinquishes the peripheral allocation.
 

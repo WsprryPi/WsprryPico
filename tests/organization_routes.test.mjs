@@ -34,7 +34,7 @@ for(const [,,literal] of generated.matchAll(/= R"(WP[A-Z]+)\(([\s\S]*?)\)\1";/g)
   assert.ok(Buffer.byteLength(literal)<65536,'bounded C++ asset literal');++literals;
 }
 assert.ok(literals>10,'inspect the actual generated asset literals');
-const icon=await readFile(new URL('../docs/_static/favicon.ico',import.meta.url));
+const icon=await readFile(new URL('../src/network/web/favicon.ico',import.meta.url));
 const f=new Fixture(process.argv[2]);
 try {
  await f.time(1000);

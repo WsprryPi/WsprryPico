@@ -103,7 +103,7 @@ try {
     await until(()=>evaluate('!!document.documentElement').catch(navigationTransient),'active Chrome page');
     await navigate();
     assert.equal(await evaluate(`document.querySelectorAll('link[rel="icon"]').length`),1);
-    const expectedIcon=(await readFile(new URL('../docs/_static/favicon.ico',import.meta.url))).toString('hex');
+    const expectedIcon=(await readFile(new URL('../src/network/web/favicon.ico',import.meta.url))).toString('hex');
     for(let attempt=0;attempt<2;attempt++) {
       const icon=await evaluate(`(async()=>{const link=document.querySelector('link[rel="icon"]');
         const response=await fetch(link.href);const bytes=new Uint8Array(await response.arrayBuffer());

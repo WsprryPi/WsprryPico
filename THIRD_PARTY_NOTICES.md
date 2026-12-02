@@ -2,11 +2,17 @@
 
 Original WsprryPico code and documentation are covered by [MIT](LICENSE.md). Third-party material retains its own license and attribution requirements.
 
-The operator manual adapts typography, navigation styling, keyboard support, and Sphinx build helpers from [WsprryPi-Docs](https://github.com/WsprryPi/WsprryPi-Docs) at `c0215b6d980ae809dfacdeb9d2ef557dfc71445e`. Its `docs/_static/WsprryPi_Logo.png` and `docs/_static/favicon.ico` are copied unchanged from that revision, along with `docs/_templates/layout.html` and `tests/test_image_delivery.py`. The adapted `docs/_ext/image_delivery.py` converts inferred pixel styles to intrinsic HTML dimensions for the pinned Docutils 0.21 writer, preserving responsive sizing and authored dimensions. MIT, copyright 2024 and 2026 Lee Bussy; the complete retained notice is in [the manual's credits](docs/reference/credits.md). Preserve that notice with distributions of these assets and adapted material. The firmware also embeds the same unmodified favicon for local browser pages.
+The local browser pages embed `src/network/web/favicon.ico` from [WsprryPi-Docs at c0215b6d](https://github.com/WsprryPi/WsprryPi-Docs/tree/c0215b6d980ae809dfacdeb9d2ef557dfc71445e). The original icon is used unchanged under the following MIT notice. The handbook retains its [documentation and artwork notices](https://github.com/WsprryPi/WsprryPico-Docs/blob/devel/THIRD_PARTY_NOTICES.md).
 
-The wiring diagrams `docs/_static/images/wiring/pico2w-base-configuration.svg`, `docs/_static/images/wiring/pico2w-gps-flipped-wiring.svg`, and `docs/_static/images/wiring/pico2w-si5351-flipped-wiring.svg` incorporate the underside artwork from [Gadgetoid's Pico 2 W pinout](https://pico2w.pinout.xyz/), MIT, copyright 2024 Gadgetoid (Phil Howard). The complete retained notice is [`pico2w-pinout-LICENSE.txt`](docs/_static/images/wiring/pico2w-pinout-LICENSE.txt) and is also embedded in the SVG. Preserve it with distributions of these diagrams.
-
-The annotated Si5351 and QLG3 wiring images `docs/_static/images/wiring/qrp-labs-si5351-pico2w-wiring.png` and `docs/_static/images/wiring/qrp-labs-qlg3-pico2w-wiring.png` use QRP Labs board artwork with permission from Hans Summers, QRP Labs. WsprryPico adds the wiring annotations. The underlying artwork remains the property of QRP Labs and is not covered by the project's MIT license.
+> Copyright © 2024 Lee Bussy
+>
+> Copyright © 2026 Lee Bussy
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 The original optional host interoperability fixture compiled unmodified Pi client sources from [WsprryPi](https://github.com/WsprryPi/WsprryPi) at `c39fae35a77afb0f9a1fbe741a4f1fbdf9cbdccf`. The current optional fixture builds the selected companion source's independent transport tests. This external component is MIT, copyright 2026 Lee Bussy. Its notice is in `src/WTP-Client/LICENSE.md` and in source headers in the companion checkout. The dependency is confined to host testing. Preserve its MIT notice when distributing a test executable.
 
