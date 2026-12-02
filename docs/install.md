@@ -152,6 +152,21 @@ Use the [USB full flash erase](maintain.md#recovery-and-reset) command when the 
 
 Preparation or a BOOTSEL prompt is not a completed update. If interrupted, keep the private transaction and backup directories and use the printed same-board recovery command. Do not start a new image selection in place of that transaction. Backups contain credentials; keep them private.
 
+### Upgrade from RC3 to RC4
+
+Disable both saved schedules, confirm the Pico is idle, and leave it connected by USB in normal operating mode. On the connected Mac or Linux host, run this command in Bash as your ordinary user to install RC4 and preserve saved settings.
+
+```bash
+set -o pipefail
+curl -fsSL \
+  --connect-timeout 10 --max-time 60 --max-filesize 1048576 \
+  https://raw.githubusercontent.com/WsprryPi/WsprryPico/devel/scripts/install_usb.sh \
+  | bash -s -- upgrade --board pico2_w --version 1.0.0-rc.4 \
+      --initialize-history-storage --yes
+```
+
+Use `--initialize-history-storage` once, on the first upgrade from the legacy RC3 flash layout. It initializes the new 8 KiB History region. If the Pico already uses the current layout, including after a development firmware upgrade, omit `--initialize-history-storage` and keep `--yes`. The installer checks the installed layout and preserves existing History on subsequent upgrades.
+
 ### Upgrade to devel firmware
 
 To upgrade to the latest published `devel` firmware, complete the [update preparation](#preserve-settings-during-an-update) and leave the idle Pico running normally over USB. Run this command from a Bash terminal as your ordinary user:
