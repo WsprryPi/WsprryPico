@@ -463,7 +463,7 @@ void disable_failure_and_maximum_response(bool emit_fault = false) {
             service.output_inhibited());
     REQUIRE(m.f.store.config() == saved && m.f.store.config_sequence() == sequence &&
             m.f.store.watermark() == watermark && api.revision() == revision);
-    REQUIRE(api.handle(network_test::control_request(request("POST","/api/control/v1/jobs","{}")),"test","127.0.0.1:8443").status==404);
+    REQUIRE(api.handle(network_test::control_request(request("POST","/api/control/v1/unregistered","{}")),"test","127.0.0.1:8443").status==404);
     const auto hello=[&](execution::JobService &core){return network_test::internal_command(core,"HELLO",execution::HelloBody{{"native-execution/1"}});};
     const auto claim=[&](execution::JobService &core){return network_test::internal_command(core,"CLAIM",execution::ClaimBody{std::string(32,'b'),60000});};
     REQUIRE(hello(service).ok);
@@ -481,7 +481,7 @@ void disable_failure_and_maximum_response(bool emit_fault = false) {
             !rebooted_service.output_inhibited());
     network::BrowserApi rebooted_api(rebooted_service, rebooted_store, rebooted_scheduler,
                                      m.f.network, std::string(32, 'a'), "test");
-    REQUIRE(rebooted_api.handle(network_test::control_request(request("POST","/api/control/v1/jobs","{}")),"test","127.0.0.1:8443").status==404);
+    REQUIRE(rebooted_api.handle(network_test::control_request(request("POST","/api/control/v1/unregistered","{}")),"test","127.0.0.1:8443").status==404);
     REQUIRE(hello(rebooted_service).ok&&claim(rebooted_service).ok);
     REQUIRE(rebooted_service.activity().owned);
     REQUIRE(network_test::internal_command(rebooted_service,"RELEASE").ok);

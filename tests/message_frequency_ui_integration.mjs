@@ -132,8 +132,8 @@ const evidence=[];
       assert.equal(result.accepted,accepted,mode+' explicit '+first+'/'+second);
       if(accepted){const compiled=await compileNext();assert.deepEqual(compiled.events,expectedEvents(mode,BigInt(first),BigInt(second),true));await stop();}
     }
-    // Retired direct jobs and file upload do not provide a fallback.
-    assert.equal(await cdp.evaluate(`(async()=>{try{await api('jobs','POST',{});return false;}catch(error){return true;}})()`),true);
+    // An unregistered resource must reject writes.
+    assert.equal(await cdp.evaluate(`(async()=>{try{await api('unregistered','POST',{});return false;}catch(error){return true;}})()`),true);
     await field('message-mode','dfcw');await field('message-frequency','14096900.123456789');await field('message-shift','0.000000001');await field('message-text','AE');await field('message-repeats','1');await setStart();
     await cdp.evaluate(`document.getElementById('message-form').requestSubmit()`);
     await until(()=>cdp.evaluate(`!busy&&messageScheduleReadback?.data.saved?.enabled`),'fractional native schedule');

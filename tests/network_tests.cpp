@@ -129,7 +129,7 @@ void http_body_failure_and_lifetime() {
         std::free(page);
     };
     const std::string header =
-        "POST /api/control/v1/jobs HTTP/1.1\r\nHost: x\r\nContent-Length: 32768\r\n\r\n";
+        "POST /api/control/v1/unregistered HTTP/1.1\r\nHost: x\r\nContent-Length: 32768\r\n\r\n";
     std::string body(network::max_http_body, ' ');
     body.replace(4093, 11, "{\"value\":1}"); // Deliberately crosses a page boundary.
     for (unsigned failure = 1; failure <= 8; ++failure) {
@@ -570,7 +570,7 @@ void jobs() {
 }
 void maximum_http_job() {
     Fixture f;
-    const auto header=[](std::size_t size){return "POST /api/control/v1/jobs HTTP/1.1\r\nHost: 127.0.0.1:8443\r\nContent-Length: "+std::to_string(size)+"\r\n\r\n";};
+    const auto header=[](std::size_t size){return "POST /api/control/v1/unregistered HTTP/1.1\r\nHost: 127.0.0.1:8443\r\nContent-Length: "+std::to_string(size)+"\r\n\r\n";};
     const std::string body(network::max_http_body,' ');
     network::HttpParser parser;const auto wire=header(body.size())+body;
     REQUIRE(parser.receive(bytes(wire))==wire.size()&&parser.ready()&&!parser.failed());
@@ -583,7 +583,7 @@ void maximum_http_job() {
 }
 void fragmented_raw_browser_load() {
     Fixture f;
-    auto value=request("POST","/api/control/v1/jobs",std::string(17000,'x'));
+    auto value=request("POST","/api/control/v1/unregistered",std::string(17000,'x'));
     auto storage=std::make_shared<execution::FrameBuffer>();REQUIRE(storage->reserve(value.body.size()));
     storage->append(bytes(value.body));value.buffered_body=storage;value.body.clear();
     largest_new=0;bounded_http_limit=4096;bounded_http=true;

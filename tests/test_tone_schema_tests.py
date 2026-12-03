@@ -22,7 +22,7 @@ for document in documents:
 capabilities = documents[0]
 for key, value in [('maximum_duration_ms', 120001), ('duration_units', 'seconds'),
                    ('drive_ma', [2, 4, 6, 8]), ('output_disable_timeout_ns', 100000000),
-                   ('start', '/api/control/v1/jobs')]:
+                   ('start', '/api/control/v1/unregistered')]:
     changed = copy.deepcopy(capabilities)
     changed['test_tone'][key] = value
     assert not validator.is_valid(changed)

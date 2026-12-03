@@ -330,7 +330,7 @@ await run('failed save and lost reply retain bounded abandoned session without m
 
 await run('slow genuine encrypted upload permits another login and two large exchanges reclaim pages',async f=>{
   const a=f.client(),b=f.client();await f.login(a);await f.time(2000);
-  const value={method:'POST',path:'/api/control/v1/jobs',if_match:null,body:{pad:''}};
+  const value={method:'POST',path:'/api/control/v1/unregistered',if_match:null,body:{pad:''}};
   value.body.pad='x'.repeat(32724-JSON.stringify(value).length);
   const packet=seal(a.state,a.sequence++,value);assert.equal(packet.length,32768);
   const upload=await f.command({op:'request',host:a.host,ap:false,path:'/api/consumer/v1/request',method:'POST',type:'application/octet-stream',hex:Buffer.from(packet).toString('hex'),hold:false,cut:'500'});

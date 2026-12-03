@@ -173,7 +173,7 @@ cmake --build build-host --parallel
 ctest --test-dir build-host --output-on-failure
 ```
 
-The `host_client_interop_tests` fixture compiles and exercises the selected companion's retained byte-stream interface. The `network_11_1_interop` target runs the actual selected Pi TLS/HTTP client against Pico's native status and stop handlers and retired-route refusals. Native engine and authority tests preserve typed execution safety without an external job client. Pi's current-source network and USB acceptance suites independently exercise production management, protected pairing, crypto, journals, and source selection. Use unused build directories, serialize fixtures sharing loopback ports, and retain the separately pinned MbedTLS dependency policy. OpenSSL development files must already be installed; set `OPENSSL_ROOT_DIR` if CMake needs its location.
+The `host_client_interop_tests` fixture compiles and exercises the selected companion's retained byte-stream interface. The `network_11_1_interop` target runs the actual selected Pi TLS/HTTP client against Pico's native status and stop handlers and verifies rejection of unsupported routes. Native engine tests exercise ownership and execution safety. Pi's current-source network and USB acceptance suites independently exercise production management, protected pairing, crypto, journals, and source selection. Use unused build directories, serialize fixtures sharing loopback ports, and retain the separately pinned MbedTLS dependency policy. OpenSSL development files must already be installed; set `OPENSSL_ROOT_DIR` if CMake needs its location.
 
 ASan/UBSan applies to C and C++ (including Mbed TLS):
 

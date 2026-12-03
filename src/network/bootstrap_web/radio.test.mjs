@@ -269,9 +269,9 @@ test('current management operation registry is closed and order independent',()=
  const check=globalThis.WsprryControl.validManagementOperations;
  assert(check(managementOperations));const reordered=structuredClone(managementOperations);
  for(const values of Object.values(reordered))values.reverse();assert(check(reordered));
- for(const fault of ['retired','missing','duplicate','unknown']){
+ for(const fault of ['extra','missing','duplicate','unknown']){
   const value=structuredClone(managementOperations);
-  if(fault==='retired')value.POST.push('jobs');
+  if(fault==='extra')value.POST.push('unregistered');
   if(fault==='missing')value.GET.pop();
   if(fault==='duplicate')value.GET[1]=value.GET[0];
   if(fault==='unknown')value.GET[0]='unknown-resource';

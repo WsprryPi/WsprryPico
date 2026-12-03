@@ -17,7 +17,7 @@ async function fresh(saved=null) {
 }
 (async()=>{
   const seed=await fixture(true,true,false,false,'',true,{scheduleSupport:true});
-  seed.prepareMessage('qrss','CQ TEST');seed.elements['message-delivery'].value='recurring';
+  seed.prepareMessage('qrss','CQ TEST');
   seed.elements['message-form'].oninput();await seed.elements['message-form'].onsubmit(submit);
   assert.ok(seed.savedMessageSchedule);
   for(const saved of [null,seed.savedMessageSchedule,{...seed.savedMessageSchedule,enabled:false}]) {

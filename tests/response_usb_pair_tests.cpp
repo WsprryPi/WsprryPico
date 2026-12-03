@@ -102,8 +102,8 @@ int main() {
     const auto capabilities=request("GET","/api/control/v1/capabilities",200);
     assert(capabilities.size()>4096);
     assert(capabilities.find("\"execution\"")!=std::string::npos);
-    request("POST","/api/control/v1/jobs",404);
-    request("GET","/api/control/v1/jobs",404);
+    request("POST","/api/control/v1/unregistered",404);
+    request("GET","/api/control/v1/unregistered",404);
     assert(f.service.status().state==execution::State::Empty);
     assert(!f.service.status().owner_id&&!f.service.status().output_active);
     (void)generated; // Streaming behavior is covered by response_stream_tests.

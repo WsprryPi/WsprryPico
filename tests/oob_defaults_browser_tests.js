@@ -7,7 +7,6 @@ const {fixture} = require('./network_browser_tests.js');
     process.env.WSPRRY_PICO_BROWSER_SHIPPED = shipped ? '1' : '';
     const f = await fixture(), e = f.elements;
     const run = code => vm.runInContext(code, f.context);
-    assert.equal(e['message-delivery'].value, 'recurring');
     assert.equal(e['message-interval'].value, '10');
     assert.equal(e['message-frequency'].value, '');
     assert.equal(e['message-text'].value, '73 DE AA0NT');

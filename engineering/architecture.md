@@ -4,7 +4,7 @@
 
 WsprryPico operates as a standalone transmitter and supports management from WsprryPi. Its defined hardware target is Pico 2 W / RP2350. Platform-independent job, protocol, encoder, and policy code is separate from SDK, transport, flash, network, and RF adapters.
 
-Native WSPR and keyed-message schedules and authenticated finite Test Tone use one `JobService` for bounded validation, ownership, output state, cancellation, and local execution. RP2350 owns symbol timing. Arbitrary external job submission and controller-side remote recurrence are unavailable. Test Tone acquires execution ownership through its own admission path.
+Native WSPR and keyed-message schedules and authenticated finite Test Tone use one `JobService` for bounded validation, ownership, output state, cancellation, and local execution. RP2350 owns symbol timing. Test Tone acquires execution ownership through its own admission path.
 
 ## Transports and management
 

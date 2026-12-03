@@ -3167,7 +3167,7 @@ class ControlSnapshotTransitionTests(unittest.TestCase):
                                               pre_reset_upgrade=upgrade)
         return value, calls
 
-    def test_reset_preserves_settings_despite_removed_wire_storage_version(self):
+    def test_reset_compares_saved_settings_across_supported_config_formats(self):
         old = {'config': {'config': {'version': 1, 'enabled': False, 'gpio_drive_ma': 8}},
                'progress': {'fields': {}, 'draft_revision': '1'}, 'hostname': {'saved': None},
                'frequency': {'frequency_hz': None}, 'calibration': {'saved': None},

@@ -2,7 +2,7 @@
 
 Normal RF-capable, explicit inhibited, and compatibility StandaloneRF images expose Console CDC instance/control interface 0/0, Reserved 1/2, management 2/4, and Logging 3/6. Interfaces 2/3 remain allocated and neutrally labeled; application firmware drains at most 64 input bytes per foreground pass without parsing, replying, or entering execution. The optional RFBench image is the sole exception and retains its diagnostic Commands interface. Interface numbers, retained endpoint numbers, serial identity, and physical-parent bindings are unchanged. Management uses notification/OUT/IN endpoints `85/06/86`. The existing `cafe:4012` remains a development identity, not an allocated production VID/PID.
 
-Access to the selected physical device is local administrative authority. Linux permissions/exclusive opening and physical-parent/serial/role checks are host responsibilities. Every transaction binds the exact immutable device, boot, and connection session. Those identifiers are not cryptographic proof. No network request can select this internal principal. USB management grants no transmitter ownership. Native schedules retain the shared execution authority, clock, and cleanup checks; external job submission is unavailable.
+Access to the selected physical device is local administrative authority. Linux permissions/exclusive opening and physical-parent/serial/role checks are host responsibilities. Every transaction binds the exact immutable device, boot, and connection session. Those identifiers are not cryptographic proof. No network request can select this internal principal. USB management grants no transmitter ownership. Native schedules use the shared execution authority, clock, and cleanup checks.
 
 ## Framing and negotiation
 

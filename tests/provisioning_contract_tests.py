@@ -132,7 +132,9 @@ assert "bus_name=self.BLUEZ" in linux_client
 
 assert "INDICATE | ENCRYPTION_KEY_SIZE_16 | DYNAMIC" in gatt_profile
 assert "WRITE | WRITE_WITHOUT_RESPONSE | ENCRYPTION_KEY_SIZE_16 | DYNAMIC" in gatt_profile
-assert "7D6B0005" not in gatt_profile and "7D6B0006" not in gatt_profile
+field_uuids = [f"7d6b000{i}-5bf1-4f21-a486-3e8f70c12201" for i in range(1, 5)]
+uuid_pattern = r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b"
+assert re.findall(uuid_pattern, gatt_profile.lower()) == field_uuids
 assert "endpoint_" not in gatt
 assert "CLIENT_CONFIGURATION_HANDLE" in gatt
 assert "att_read_callback_handle_little_endian_16" in gatt
@@ -167,7 +169,7 @@ for required in (
     assert required in security_lost
 
 assert "current Field-GATT/1 commissioning source contract" in contract
-assert "UUIDs `7d6b0005` and `7d6b0006` remain reserved" in contract
+assert re.findall(uuid_pattern, "\n".join(line for line in contract.lower().splitlines() if line.startswith("|"))) == field_uuids
 assert "Field-GATT-v1-vectors.json" in contract
 
 print("Field-GATT/1 firmware, Bluefy, native-Pi, documentation, and vectors are synchronized")

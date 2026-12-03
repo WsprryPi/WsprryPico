@@ -1,6 +1,6 @@
 # Raspberry Pi/Linux BLE local-control client
 
-`scripts/wsprrypico_ble.py` is the native BlueZ client for the retained commissioning, identity, field access, provisioning, security, and controller-time operations. The [Field-GATT guide](../protocol/Field-GATT.md) and [conformance vectors](../protocol/Field-GATT-v1-vectors.json) define its current contract. No BLE job upload, remote job control, or carrier-selection operation is provided. Native recurrence executes locally through the shared JobService.
+`scripts/wsprrypico_ble.py` is the native BlueZ client for the retained commissioning, identity, field access, provisioning, security, and controller-time operations. The [Field-GATT guide](../protocol/Field-GATT.md) and [conformance vectors](../protocol/Field-GATT-v1-vectors.json) define its current contract. Native recurrence executes locally through the shared JobService.
 
 ## Prerequisites and security boundary
 
@@ -97,4 +97,4 @@ If a profile apply response is accepted, network activation follows the target's
 
 ## Evidence boundary
 
-`tests/raspberry_pi_ble_client_tests.py` deterministically covers framing, identity binding, authorization, field controls, retired execution-command refusal, the bound step-up/apply transaction, confirmation polling, cancellation, the exact 7,168-byte transfer, and local file controls. The vector-driven provisioning contract check keeps firmware, Linux, documentation, and the frozen limits synchronized. These deterministic checks establish no RF, general reliability, or physical UTC-accuracy qualification.
+`tests/raspberry_pi_ble_client_tests.py` deterministically covers framing, identity binding, authorization, field controls, unsupported command rejection, the bound step-up/apply transaction, confirmation polling, cancellation, the exact 7,168-byte transfer, and local file controls. The vector-driven provisioning contract check keeps firmware, Linux, documentation, and the frozen limits synchronized. These deterministic checks establish no RF, general reliability, or physical UTC-accuracy qualification.

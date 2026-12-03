@@ -422,7 +422,7 @@ with process_scope(timeout=80):
             except (ConnectionError,ssl.SSLError):pass
         control('LINK ON');assert http()[0]==200
         print('Transport metrics:', stats)
-        print('Actual TLS 1.3 mTLS/ALPN, HTTP framing, origin, revisions, assets, native ownership/worker, retired routes, and ALPN refusal passed')
+        print('Actual TLS 1.3 mTLS/ALPN, HTTP framing, origin, revisions, assets, native ownership/worker, unknown routes, and ALPN refusal passed')
     finally:
         process.finish()
         stderr = process.stderr_text()

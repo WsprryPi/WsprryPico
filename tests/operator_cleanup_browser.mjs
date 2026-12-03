@@ -121,7 +121,7 @@ async function capture(state) {
         assert.ok(buttons.every(b=>b.height>=44),'transmitter actions retain touch targets');
         if(width>=650) assert.equal(new Set(buttons.map(b=>b.top)).size,1,'transmitter actions share a row when space permits');
         assert.ok(buttons.every(b=>b.left>=0 && b.right<=width),'current safety actions fit narrow screens without overflow');
-        assert.equal(await evaluate("document.getElementById('abort')===null && document.getElementById('release')===null"),true,'retired job actions are absent');
+        assert.equal(await evaluate("document.getElementById('abort')===null && document.getElementById('release')===null"),true,'the operator panel has no per-job controls');
       }
     }
     // Inspect both layouts in one batched round; this UI deliberately keeps its light palette.

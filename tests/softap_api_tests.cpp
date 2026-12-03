@@ -291,7 +291,7 @@ void policy() {
             200);
     REQUIRE(f.store.config()->allow_unqualified_frequency && f.store.config()->callsign == "K1ABC");
 
-    auto hello=request("POST","/api/control/v1/jobs","{}");hello.headers["cookie"]=cookie;
+    auto hello=request("POST","/api/control/v1/unregistered","{}");hello.headers["cookie"]=cookie;
     REQUIRE(f.api.handle(network_test::control_request(hello),provisioning::SoftApSurface::Normal,hostname,9,12).status==404);
     auto malformed_hello=hello;malformed_hello.body="{invalid";
     REQUIRE(f.api.handle(malformed_hello,provisioning::SoftApSurface::Normal,hostname,9,19).status==404);

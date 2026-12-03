@@ -64,7 +64,7 @@ Labels sit above full-width fields. Help is separate from the accessible field n
 
 The message form has adjacent availability guidance derived from the existing connectivity, ownership, restart, and capability gates. It introduces no second authority for job admission.
 
-Saved CW schedule controls share one status region. Ordinary Refresh reads the schedule without replacing the draft; explicit Read saved schedule appears only for failed reads or action recovery and alone clears an unconfirmed action. Restore saved schedule confirms replacement of the complete editor and selects recurring delivery without transmitting. Finite Send once and job-file controls are retired. Pause schedule appears only for an enabled schedule; pending pauses retain their durable-save guidance, and interrupted schedules expose Acknowledge interrupted schedule through the same pause endpoint. An already paused schedule explains the explicit save-and-start path to resume.
+Saved CW schedule controls share one status region. Ordinary Refresh reads the schedule without replacing the draft; explicit Read saved schedule appears only for failed reads or action recovery and alone clears an unconfirmed action. Restore saved schedule confirms replacement of the complete editor and selects recurring delivery without transmitting. Pause schedule appears only for an enabled schedule; pending pauses retain their durable-save guidance, and interrupted schedules expose Acknowledge interrupted schedule through the same pause endpoint. An already paused schedule explains the explicit save-and-start path to resume.
 
 ### LPF / band selector
 

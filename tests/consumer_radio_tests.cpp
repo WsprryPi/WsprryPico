@@ -459,7 +459,7 @@ int main() {
         assert(response.body.size()>execution::OutputBuffer::page_bytes);
         assert(response.body.find("\"execution\"")!=std::string::npos);
         t.api.finish_request(t.transaction-1,true);
-        const auto refused=t.call("POST","/api/control/v1/jobs","{}");
+        const auto refused=t.call("POST","/api/control/v1/unregistered","{}");
         assert(refused.status==200&&refused.body.find("\"status\":404")!=std::string::npos);
         t.api.finish_request(t.transaction-1,true);
         assert(t.fixture.service.status().state==execution::State::Empty);
@@ -560,7 +560,7 @@ int main() {
         t.api.finish_request(t.transaction - 1, true);
         const std::string hello =
             R"({"session_id":"33333333333333333333333333333333","request_id":"44444444444444444444444444444444","operation":"HELLO","body":{"versions":["native-execution/1"],"client_name":"test","client_version":"1"}})";
-        assert(t.call("POST", "/api/control/v1/jobs", hello).body.find("setup_pending") !=
+        assert(t.call("POST", "/api/control/v1/unregistered", hello).body.find("setup_pending") !=
                std::string::npos);
         t.api.finish_request(t.transaction - 1, true);
         assert(!t.fixture.service.activity().owned && !t.fixture.service.activity().output_active);
@@ -568,7 +568,7 @@ int main() {
                    .body.find("setup_pending") != std::string::npos);
         t.api.finish_request(t.transaction - 1, true);
         setup_busy = false;
-        assert(t.call("POST", "/api/control/v1/jobs", hello).body.find("\"status\":404") !=
+        assert(t.call("POST", "/api/control/v1/unregistered", hello).body.find("\"status\":404") !=
                std::string::npos);
         t.api.finish_request(t.transaction - 1, true);
     }

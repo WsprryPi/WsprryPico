@@ -8,9 +8,7 @@ if(WSPRRY_PICO_WSPRRYPI_SOURCE)
                 "${WSPRRY_PICO_WSPRRYPI_SOURCE}")
     include(${CMAKE_SOURCE_DIR}/cmake/selected_host_client.cmake)
     wsprry_selected_host_client(reference_host_client "${WSPRRY_PICO_WSPRRYPI_SOURCE}" verify_host_client)
-    # The retired wire client cannot be constructed. Compile the selected
-    # companion's independent transport API test; native engine/authority and
-    # actual management pairs have their own production-path acceptance suites.
+    # Build the transport API test from the selected companion source.
     add_executable(host_client_interop_tests
         "${WSPRRY_PICO_WSPRRYPI_SOURCE}/src/ByteStream/tests/transport_test.cpp")
     target_link_libraries(host_client_interop_tests PRIVATE reference_host_client)

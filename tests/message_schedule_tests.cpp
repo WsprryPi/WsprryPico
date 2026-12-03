@@ -42,7 +42,7 @@ network::HttpResponse call(network_test::Fixture& f, std::string method, std::st
     if (!revision.empty())
         r.headers["if-match"] = revision;
     auto result = f.api.handle(network_test::control_request(r), "peer", "127.0.0.1:8443");
-    if (result.status >= 400 && r.path == "/api/control/v1/jobs")
+    if (result.status >= 400 && r.path == "/api/control/v1/unregistered")
         std::cerr << result.status << ": " << result.body << std::endl;
     return result;
 }
@@ -570,8 +570,7 @@ int main() {
         auto s = schedule(f.clock.snapshot().utc_now_ns + 60 * ns);
         assert(f.store.save_message_schedule(s));
         const auto session = std::string(32, 'b');
-        // Retained ownership safety is exercised through the internal core,
-        // independently of the retired HTTP job wrapper.
+        // Exercise competing ownership directly through the execution service.
         const auto other = [&](std::string_view operation, execution::RequestBody body, char id) {
             execution::Request request;
             request.principal = "internal-owner-fixture";
@@ -641,9 +640,9 @@ int main() {
         network_test::Fixture f;
         const auto bytes = f.flash.bytes;
         const auto before = execution::status_json(f.service.status());
-        for (const auto path : {"/api/control/v1/jobs", "/api/control/v1/jobs/",
-                 "/api/control/v1/jobs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/abort",
-                 "/api/control/v1/jobs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/arm"})
+        for (const auto path : {"/api/control/v1/unregistered", "/api/control/v1/unregistered/",
+                 "/api/control/v1/unregistered/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/abort",
+                 "/api/control/v1/unregistered/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/arm"})
             for (const auto method : {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
                 for (const auto carrier : {network::ManagementCarrier::EngineeringStation,
                          network::ManagementCarrier::EngineeringField,

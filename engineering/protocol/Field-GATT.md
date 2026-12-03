@@ -373,11 +373,7 @@ The target rechecks authorization, exact staged content, generation, and idle/ou
 
 `cancel` uses a fresh request ID and the profile session. It has no fields beyond the common fields. It scrubs only that staged transaction. A supported client attempts bounded cancellation after a post-`open` failure, but cancellation is best effort if the link has already disappeared.
 
-## 10. Retired execution carrier
-
-UUIDs `7d6b0005` and `7d6b0006` remain reserved. The field command and status characteristics carry framed commissioning and time messages.
-
-## 11. Errors
+## 10. Errors
 
 ### Application errors
 
@@ -424,7 +420,7 @@ An unparseable request or one without a usable `request_id` cannot be correlated
 
 A browser may collapse one of these or a link loss to `operation_failed`. That string is not a target application error and does not identify the cause by itself.
 
-## 12. Troubleshooting checklist
+## 11. Troubleshooting checklist
 
 ### The device appears as generic `WsprryPico`
 
@@ -446,11 +442,11 @@ The complete challenge response must arrive before the controller samples UTC, a
 
 Check, in order: exact device ID; profile generation; complete ordered transfer; fresh current password; `profile_step_up` binding; required USB-local confirmation while the public default is active; idle/unowned/output-inactive state; and certificate/key/device validation. Do not retry `apply` with a new request ID until the commit generation is known. If the link was lost after `open`, reconnect the same authorized bond, establish a new field session, and either cancel the recorded profile session or wait for its 30-second no-progress expiry. Do not assume disconnect discarded the staged transaction.
 
-## 13. Currently absent GATT administration
+## 12. Currently absent GATT administration
 
 The current GATT vocabulary does not expose password change, arbitrary bond removal, enrollment opening, field-mode administration, or the three reset levels. Those controls remain governed by the engineering field-access contract and the accepted USB-local/physical recovery boundary until explicit GATT schemas and production surfaces are implemented. A client MUST NOT invent operation names for them or treat `invalid_request` as evidence that a reset occurred.
 
-## 14. Implementation and evidence boundary
+## 13. Implementation and evidence boundary
 
 The wire behavior is implemented by:
 
