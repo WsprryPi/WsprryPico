@@ -1,8 +1,8 @@
 {
   "sdk": "079c6f39023649b154152db30f1d781e884879bc",
   "picotool": "6f6458d792b93685a11423b244a585eaa99eafcf",
-  "companion": "432d0b86c123f53f1db19a415611e9b1cfa75045",
-  "harness": "420813a14944084a0724b0c6fa8a13ea43f920e2",
+  "companion": "8457896d526714bf4eaed183977a16b02ae75a3b",
+  "harness": "b3da1c199941ec371a939d033b04779f3f0ce4af",
   "arm_gcc": "15.3.1",
   "toolchain_url": "https://gitlab.arm.com/api/v4/projects/tooling%2Fgnu-toolchains-for-arm/packages/generic/gnu-toolchain/15.3.rel1/arm-gnu-toolchain-15.3.rel1-x86_64-arm-none-eabi.tar.xz",
   "toolchain_sha256": "563bebb2b97d53382b956d6ee1fe61e2cae26699901417234a37df505ef9b5fa",
