@@ -11060,13 +11060,9 @@
             "type": "object",
             "additionalProperties": false,
             "required": [
-                "enabled",
                 "solar"
             ],
             "properties": {
-                "enabled": {
-                    "type": "boolean"
-                },
                 "solar": {
                     "type": "object",
                     "additionalProperties": false,
@@ -11618,7 +11614,6 @@
                 "active_revision",
                 "observed_output",
                 "observation_age_ms",
-                "schedule_enabled",
                 "solar_enabled",
                 "transmit_effective",
                 "execution_owner",
@@ -11670,9 +11665,6 @@
                             "type": "null"
                         }
                     ]
-                },
-                "schedule_enabled": {
-                    "type": "boolean"
                 },
                 "solar_enabled": {
                     "type": "boolean"

@@ -109,9 +109,9 @@ WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 make -C src pi-network-runtime-regression-tes
 make -C src pico-https-management-interop-test pico-control-interop-test SUDO= \
   PICO_SOURCE="$pico_source" MBEDTLS_SOURCE="$mbedtls_source"
 make -C src pico-usb-control-client-build pico-usb-management-contract-test SUDO=
-node WsprryPi-UI/tests/wtp_usb_settings_test.js
+node WsprryPi-UI/tests/pico_usb_settings_test.js
 node WsprryPi-UI/tests/pico_usb_control_pair_test.js \
-  src/build/wtp-network/pico_usb_control_client "$pico_host/usb_management_driver"
+  src/build/management-network/pico_usb_control_client "$pico_host/usb_management_driver"
 ```
 
 Both carriers exercise production clients/coordinators, handlers, crypto, serialization, framing/ACK, journals, and historical/current refusal cases. Failed, skipped, cancelled, or timed-out required checks remain unresolved. Hardware-free pair checks provide software evidence; physical USB/network, installer/service operation, local timing, and RF require separately identified setups.

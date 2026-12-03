@@ -130,11 +130,11 @@ Both production network and USB suites are required when shared fixtures or prot
 ```sh
 export WSPRRYPI_DISABLE_HARDWARE_ACCESS=1
 cmake --build "$PICO_BUILD" --target usb_management_driver
-make -C "$PI_SOURCE/src" pi-network-runtime-regression-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO= WTP_NETWORK_BUILD_DIR="$PAIR_BUILD"
-make -C "$PI_SOURCE/src" pico-https-management-interop-test pico-control-interop-test SUDO= PICO_SOURCE="$PICO_SOURCE" MBEDTLS_SOURCE="$MBEDTLS_SOURCE" WTP_NETWORK_BUILD_DIR="$PAIR_BUILD"
+make -C "$PI_SOURCE/src" pi-network-runtime-regression-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO= MANAGEMENT_NETWORK_BUILD_DIR="$PAIR_BUILD"
+make -C "$PI_SOURCE/src" pico-https-management-interop-test pico-control-interop-test SUDO= PICO_SOURCE="$PICO_SOURCE" MBEDTLS_SOURCE="$MBEDTLS_SOURCE" MANAGEMENT_NETWORK_BUILD_DIR="$PAIR_BUILD"
 make -C "$PI_SOURCE/src" pico-usb-control-client-build pico-usb-management-contract-test SUDO=
-node "$PI_SOURCE/WsprryPi-UI/tests/wtp_usb_settings_test.js"
-WSPRRYPI_GPIO_DRIVE_REQUIRED=1 node "$PI_SOURCE/WsprryPi-UI/tests/pico_usb_control_pair_test.js" "$PI_SOURCE/src/build/wtp-network/pico_usb_control_client" "$PICO_BUILD/usb_management_driver"
+node "$PI_SOURCE/WsprryPi-UI/tests/pico_usb_settings_test.js"
+WSPRRYPI_GPIO_DRIVE_REQUIRED=1 node "$PI_SOURCE/WsprryPi-UI/tests/pico_usb_control_pair_test.js" "$PI_SOURCE/src/build/management-network/pico_usb_control_client" "$PICO_BUILD/usb_management_driver"
 ```
 
 Use distinct existing or unused build locations with identified duties. Explicitly set WSPRRY_PICO_WSPRRYPI_SOURCE and WSPRRY_PICO_NETWORK_CLIENT_SOURCE to the intended companion when configuring full host coverage. Record both actual revisions, working changes/hashes, dependencies, exact commands, and results. Failed, cancelled, timed-out, skipped, wrong-source, or missing required checks remain unresolved. An unmerged paired branch is feature-branch delivery, not delivery on devel/main. These fixtures exercise production handlers, crypto, serialization, framing/ACK, and journals without physical USB or RF qualification.

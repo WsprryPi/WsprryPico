@@ -14,7 +14,7 @@ The local browser pages embed `src/network/web/favicon.ico` from [WsprryPi-Docs 
 >
 > THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-The original optional host interoperability fixture compiled unmodified Pi client sources from [WsprryPi](https://github.com/WsprryPi/WsprryPi) at `c39fae35a77afb0f9a1fbe741a4f1fbdf9cbdccf`. The current optional fixture builds the selected companion source's independent transport tests. This external component is MIT, copyright 2026 Lee Bussy. Its notice is in `src/WTP-Client/LICENSE.md` and in source headers in the companion checkout. The dependency is confined to host testing. Preserve its MIT notice when distributing a test executable.
+The original optional host interoperability fixture compiled unmodified Pi client sources from [WsprryPi](https://github.com/WsprryPi/WsprryPi) at `c39fae35a77afb0f9a1fbe741a4f1fbdf9cbdccf`. The current optional fixture builds the selected companion source's independent transport tests. This external component is MIT, copyright 2026 Lee Bussy. Its notice is in `src/ByteStream/LICENSE.md` and in source headers in the companion checkout. The dependency is confined to host testing. Preserve its MIT notice when distributing a test executable.
 
 The firmware build uses these external components without vendoring them:
 

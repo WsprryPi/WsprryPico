@@ -5,12 +5,12 @@ from pathlib import Path
 import subprocess
 import sys
 
-REQUIRED = ("include/wtp/transport.hpp", "tests/transport_test.cpp", "Makefile")
+REQUIRED = ("include/byte_stream/transport.hpp", "tests/transport_test.cpp", "Makefile")
 
 
 def verify(source):
     source = Path(source).resolve(strict=True)
-    client = source / "src/WTP-Client"
+    client = source / "src/ByteStream"
     for name in REQUIRED:
         if not (client / name).is_file():
             raise ValueError(f"Missing required WsprryPi client source: {client / name}")

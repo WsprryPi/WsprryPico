@@ -1062,7 +1062,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -1266,7 +1265,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -1486,7 +1484,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -1696,7 +1693,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -1916,7 +1912,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -2132,7 +2127,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -2352,7 +2346,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -2561,7 +2554,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -2781,7 +2773,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -2990,7 +2981,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -3210,7 +3200,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -3410,7 +3399,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -3630,7 +3618,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -3752,7 +3739,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -3972,7 +3958,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -4192,7 +4177,6 @@
             "Platform": {}
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -4411,7 +4395,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -4630,7 +4613,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -4849,7 +4831,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -5068,7 +5049,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -5289,7 +5269,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -5510,7 +5489,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -5731,7 +5709,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -5952,7 +5929,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -6171,7 +6147,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -6389,7 +6364,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -6608,7 +6582,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -6827,7 +6800,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -7169,7 +7141,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -7395,7 +7366,6 @@
             }
           },
           "scheduling": {
-            "enabled": false,
             "solar": {
               "enabled": false,
               "location": {
@@ -7497,7 +7467,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -7769,7 +7738,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -7810,7 +7778,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -7846,7 +7813,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -7887,7 +7853,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -7928,7 +7893,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -7965,7 +7929,6 @@
         "revision": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
         "active_revision": null,
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -8006,7 +7969,6 @@
           "owner_id": null,
           "job_id": null
         },
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -8028,7 +7990,7 @@
       }
     },
     {
-      "name": "Status missing schedule_enabled",
+      "name": "Status refuses independent scheduling permission",
       "family": "target-status",
       "valid": false,
       "value": {
@@ -8065,7 +8027,8 @@
         "selected_frequencies_hz": [],
         "next_start_utc_ns": null,
         "forecast": "unknown",
-        "prolonged_window": null
+        "prolonged_window": null,
+        "schedule_enabled": false
       }
     },
     {
@@ -8089,7 +8052,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "destination_id": null,
@@ -8130,7 +8092,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "destination_id": null,
@@ -8171,7 +8132,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "destination_id": null,
@@ -8212,7 +8172,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -8253,7 +8212,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -8294,7 +8252,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -8335,7 +8292,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -8376,7 +8332,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -8412,7 +8367,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -8453,7 +8407,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -8494,7 +8447,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -8535,7 +8487,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -8576,7 +8527,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -8774,7 +8724,6 @@
           "job_id": null
         },
         "observation_age_ms": 4294967296,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -8816,7 +8765,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -8864,7 +8812,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -8906,7 +8853,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "00000000000000000000000000000000",
@@ -12759,7 +12705,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -12801,7 +12746,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -12843,7 +12787,6 @@
           "job_id": null
         },
         "observation_age_ms": null,
-        "schedule_enabled": true,
         "solar_enabled": false,
         "transmit_effective": false,
         "execution_owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

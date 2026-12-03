@@ -12,7 +12,7 @@ if(WSPRRY_PICO_NETWORK_CLIENT_SOURCE AND TARGET network_tls_driver)
     set(source "${parent}/src")
     add_executable(pico_https_management_interop_test
         ${source}/tests/pico_https_management_interop_test.cpp
-        ${source}/wtp_integration/tls.cpp ${source}/wtp_integration/network_http.cpp
+        ${source}/device_management/tls.cpp ${source}/device_management/network_http.cpp
         ${source}/WSPR-Transmitter/src/execution_plan_compiler.cpp
         ${source}/WSPR-Transmitter/src/transmission_controller.cpp)
     target_include_directories(pico_https_management_interop_test PRIVATE ${source})

@@ -8,7 +8,7 @@
       "inputs": {
         "locked-controls.js": "17d657eb75f51f840f320fefd8cc6c7f98ee2ca9fb36d42b741b7b05ad091320",
         "submission.js": "aa43e47fe56d85ab10164e90e2a8f9c95ffa18e5c22fb59fea407fb313d526fd",
-        "control-contract.js": "146ef956a8d9820e51b95621d76e91c6ff22be7cc568bc637197d433a09d48a6",
+        "control-contract.js": "8f1d672760876079c573e31f44a4244b26c218a6a06bffa68b3c8a56c4b308a1",
         "si5351.js": "f4d2c926313a6400129eefaf510d130659de6df95496bc7acf9a9f93dae2d052",
         "gps.js": "1d9a53e7e89aa6e12da1c73c65229998d9f10bf2a290185e258bf7db2bc5ad29",
         "gray-line.js": "42c8a8a58959c96aeaa2f7cbf5beb23dd437e270f99c1d60f13aade7daa49c1b",
@@ -26,8 +26,8 @@
         "message-schedule.js": "eee46ee321424f4d7834b9ef785bafd1bdbf89800d83904bb4880fc9edfb85bf",
         "app.js": "28da3a479d7ec0e0467ca4ef416cf5d21f3aabaee496db539790d50fb7d81087"
       },
-      "sha256": "f8c2cfc56fdbdaf047cf884f47601f4a69ce3bb9a721701ba0a80547b4771b18",
-      "bytes": 379150
+      "sha256": "7c96092933fa46dcb66669d23f88b6d75542a8aa008927abd40161d1954f8eb2",
+      "bytes": 379062
     },
     "config-validation.min.js": {
       "inputs": {

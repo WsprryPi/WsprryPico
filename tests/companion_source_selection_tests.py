@@ -21,11 +21,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix="wsprrypico-selected-pi-") as temp:
         root = Path(temp)
         source, build = root / "pi", root / "host"
-        client = source / "src/WTP-Client"
+        client = source / "src/ByteStream"
         for directory in ("include", "tests"):
-            shutil.copytree(selected / "src/WTP-Client" / directory, client / directory)
-        shutil.copy2(selected / "src/WTP-Client/Makefile", client / "Makefile")
-        header = client / "include/wtp/transport.hpp"
+            shutil.copytree(selected / "src/ByteStream" / directory, client / directory)
+        shutil.copy2(selected / "src/ByteStream/Makefile", client / "Makefile")
+        header = client / "include/byte_stream/transport.hpp"
         original = header.read_text()
         marker = "EDITED_SELECTED_PI_CLIENT_EXECUTED"
         def probe(message):

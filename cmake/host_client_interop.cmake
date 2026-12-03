@@ -12,7 +12,7 @@ if(WSPRRY_PICO_WSPRRYPI_SOURCE)
     # companion's independent transport API test; native engine/authority and
     # actual management pairs have their own production-path acceptance suites.
     add_executable(host_client_interop_tests
-        "${WSPRRY_PICO_WSPRRYPI_SOURCE}/src/WTP-Client/tests/transport_test.cpp")
+        "${WSPRRY_PICO_WSPRRYPI_SOURCE}/src/ByteStream/tests/transport_test.cpp")
     target_link_libraries(host_client_interop_tests PRIVATE reference_host_client)
     target_compile_options(host_client_interop_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     add_test(NAME host_client_interop_tests COMMAND host_client_interop_tests)
