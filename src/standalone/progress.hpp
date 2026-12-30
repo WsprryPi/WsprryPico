@@ -17,6 +17,10 @@ class Progress {
     explicit Progress(Flash& flash) : flash_(flash), journal_(flash, 0, 2048) {}
     bool load();
     bool erase();
+    bool stage_solar(const SolarSettings&, std::uint64_t config_sequence);
+    const SolarSettings* solar_draft(std::uint64_t config_sequence) const {
+        return solar_ && solar_base_ == config_sequence ? &*solar_ : nullptr;
+    }
     // Caller validates the envelope, authority and common revision first.
     // Empty optional means no verified commit; never report field success then.
     std::optional<std::string> save(execution::json::Value fields, std::string_view receipt);
@@ -45,6 +49,9 @@ class Progress {
     std::string outcomes(bool station_only = false, bool drive = true) const;
 
   private:
+    std::optional<SolarSettings> solar_;
+    std::uint64_t solar_base_ = 0;
+    bool append_progress(std::string text, const SolarSettings*, std::uint64_t);
     Flash& flash_;
     Journal journal_;
     bool healthy_ = false;

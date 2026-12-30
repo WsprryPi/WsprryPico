@@ -1,4 +1,5 @@
 #include "standalone/progress.hpp"
+#include "standalone/solar_record.hpp"
 
 #include "encoding/wspr.hpp"
 
@@ -95,10 +96,26 @@ bool Progress::load() {
     values_ = {};
     receipt_ = "null";
     outcomes_ = "{}";
-    if (!journal_.load())
+    solar_.reset();
+    solar_base_ = 0;
+    if (!journal_.load_settings())
         return false;
     if (!journal_.data().empty()) {
-        const auto root = execution::json::parse(journal_.data());
+        auto data = std::string_view(journal_.data());
+        if (journal_.record_size() == 4096) {
+            auto boundary = data.find('\0');
+            if (boundary == data.npos || data.size() < boundary + 9)
+                return false;
+            for (unsigned i = 0; i < 8; ++i)
+                solar_base_ |= std::uint64_t(static_cast<unsigned char>(data[boundary+1+i])) << (8*i);
+            solar_ = SolarRecord::decode(data.substr(boundary + 9));
+            if (!solar_)
+                return false;
+            data = data.substr(0, boundary);
+        }
+        if (data.empty())
+            return healthy_ = true;
+        const auto root = execution::json::parse(data);
         if (!root || !execution::json::fields(*root, {"schema", "fields", "receipt", "outcomes"}) ||
             (root->get("schema")->string() != "saved-progress/1" &&
              root->get("schema")->string() != "saved-progress/2" &&
@@ -142,6 +159,29 @@ bool Progress::load() {
         outcomes_ = std::string(root->get("outcomes")->raw);
     }
     healthy_ = true;
+    return true;
+}
+bool Progress::append_progress(std::string text, const SolarSettings* solar, std::uint64_t base) {
+    if (!solar)
+        return journal_.append(std::move(text));
+    auto packed = SolarRecord::encode(*solar);
+    if (!packed || text.size() + 9 + packed->size() > 4032)
+        return false;
+    text.push_back('\0');
+    for (unsigned i = 0; i < 8; ++i)
+        text.push_back(static_cast<char>((base >> (8*i)) & 255));
+    text += *packed;
+    return journal_.append_sector(std::move(text));
+}
+bool Progress::stage_solar(const SolarSettings& settings, std::uint64_t base) {
+    if (!healthy())
+        return false;
+    auto copy = settings;
+    const auto& stored = journal_.data();
+    if (!append_progress(stored.substr(0, stored.find('\0')), &copy, base))
+        return false;
+    solar_ = std::move(copy);
+    solar_base_ = base;
     return true;
 }
 bool Progress::erase() {
@@ -196,8 +236,8 @@ std::optional<std::string> Progress::save(Value input, std::string_view receipt)
                                                                              : "saved-progress/1") +
                       ",\"fields\":" + fields + ",\"receipt\":" + receipt_json +
                       ",\"outcomes\":" + outcomes + '}';
-    if (!journal_.append(text)) {
-        healthy_ = false;
+    if (!append_progress(text, solar_ ? &*solar_ : nullptr, solar_base_)) {
+        healthy_ = journal_.healthy();
         return {};
     }
     values_ = std::move(next);

@@ -1,4 +1,6 @@
 #include "network/api.hpp"
+#include "standalone/solar_document.hpp"
+#include "standalone/solar_record.hpp"
 
 #include "application/config_update.hpp"
 #include "application/frequency_policy.hpp"
@@ -174,7 +176,7 @@ HttpResponse BrowserApi::message_schedule_resource(const HttpRequest& r) {
     auto schedule = standalone::parse_message_schedule(*root->get("schedule"));
     if (!schedule)
         return http_error(400, "invalid_message_schedule");
-    if (schedule->enabled && store_.config() && store_.config()->enabled)
+    if (!store_.solar() && schedule->enabled && store_.config() && store_.config()->enabled)
         return http_error(409, "wspr_schedule_enabled");
     if (schedule->enabled && scheduler_.message_recovery_required())
         return http_error(409, "message_recovery_required");
@@ -562,6 +564,70 @@ HttpResponse BrowserApi::rf_calibration() const {
         ",\"storage_healthy\":" + (store_.healthy() ? "true" : "false") + "}");
     result.etag = revision();
     return result;
+}
+HttpResponse BrowserApi::solar() const {
+    const auto config = effective_config();
+    const auto healthy = store_.healthy() && progress_ && progress_->healthy();
+    const auto* draft = healthy && config ? progress_->solar_draft(store_.config_sequence()) : nullptr;
+    const auto applied = healthy && config
+        ? standalone::solar_document(store_.solar() ? *store_.solar() : standalone::SolarSettings::migrate(*config))
+        : "null";
+    auto result = ok_parts({"{\"schema\":\"solar\",\"target\":",
+        application::target(device_, service_.status().boot_id), ",\"applied\":", applied,
+        ",\"draft\":", draft ? standalone::solar_document(*draft) : "null",
+        ",\"storage_healthy\":", healthy ? "true" : "false",
+        ",\"selection\":", json::quote(scheduler_.solar_selection()), "}"});
+    result.etag = revision();
+    return result;
+}
+HttpResponse BrowserApi::solar_edit(json::Value root) {
+    const auto check = application::validate_envelope(root, "solar", "edit", device_,
+                                                       service_.status().boot_id);
+    if (check != application::Envelope::Valid)
+        return http_error(check == application::Envelope::TargetMismatch ? 409 : 400, "invalid_solar_target");
+    if (!progress_ || !progress_->healthy() || !store_.healthy())
+        return http_error(503, "storage_fault");
+    if (!effective_config() || !store_.config())
+        return http_error(409, "not_configured");
+    const auto edit = *root.get("edit");
+    if (!json::fields(edit, {"action","settings"}) ||
+        (edit.get("action")->raw != "\"stage\"" && edit.get("action")->raw != "\"apply\""))
+        return http_error(400, "invalid_solar_action");
+    const auto settings = standalone::parse_solar_document(*edit.get("settings"));
+    if (!settings)
+        return http_error(400, "invalid_solar_settings");
+    const auto packed = standalone::SolarRecord::encode(*settings);
+    if (!packed)
+        return http_error(413, "solar_settings_too_large");
+    auto c = *store_.config();
+    const auto& policy = service_.config();
+    for (const auto& list : settings->lists) {
+        for (auto hz : list.hz) {
+            if (!hz)
+                continue;
+            c.wspr_dial_frequency_hz = hz;
+            if (!standalone::wspr_frequency_allowed(c, policy.minimum_frequency_nhz,
+                                                    policy.maximum_frequency_nhz))
+                return http_error(400, "frequency_not_allowed");
+        }
+    }
+    c.gray_line = settings->windows;
+    if (!standalone::gray_line_frequency_update_allowed(c, nullptr, policy.minimum_frequency_nhz,
+                                                        policy.maximum_frequency_nhz))
+        return http_error(400, "frequency_not_allowed");
+    const auto seq = store_.config_sequence();
+    const auto* saved = progress_->solar_draft(seq);
+    const bool same = saved && standalone::SolarRecord::encode(*saved) == packed;
+    if (edit.get("action")->raw == "\"stage\"") {
+        if (!same && !progress_->stage_solar(*settings, seq))
+            return http_error(503, "solar_stage_unconfirmed");
+    } else {
+        if (!same || scheduler_.message_recovery_required())
+            return http_error(409, "solar_review_required");
+        if (!store_.apply_solar(*settings))
+            return http_error(503, "solar_apply_unconfirmed");
+    }
+    return solar();
 }
 HttpResponse BrowserApi::gray_line() const {
     const auto config = effective_config();
@@ -1150,6 +1216,7 @@ HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view p
                  control_descriptor("si5351"),
                  ",\"gray_line\":",
                  control_descriptor("gray_line"),
+                 ",\"solar\":", control_descriptor("solar"),
                  ",\"gps\":",
                  control_descriptor("gps"),
                  carrier != ManagementCarrier::EngineeringField ? ",\"operations_status\":" : "",
@@ -1235,6 +1302,8 @@ HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view p
             return gpio_drive();
         if (r.path == "/api/control/v1/si5351")
             return si5351();
+        if (r.path == "/api/control/v1/solar")
+            return solar();
         if (r.path == "/api/control/v1/gray-line")
             return gray_line();
         if (r.path == "/api/control/v1/gps")
@@ -1388,6 +1457,7 @@ HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view p
         r.path == "/api/control/v1/config" || r.path == "/api/control/v1/config/update";
     const bool drive_config = amplifier_config;
     const bool calibration_resource = r.path == "/api/control/v1/rf-calibration";
+    const bool solar_resource = r.path == "/api/control/v1/solar";
     const bool gray_resource = r.path == "/api/control/v1/gray-line";
     const bool frequency_resource = r.path == "/api/control/v1/standalone-frequency";
     const bool timing_resource = r.path == "/api/control/v1/amplifier-timing";
@@ -1406,7 +1476,7 @@ HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view p
     if (!restart && !config_update && !hostname &&
         (r.method != "PUT" ||
          (r.path != "/api/control/v1/config" && !drive_resource && !timing_resource &&
-          !filter_resource && !calibration_resource && !frequency_resource && !gray_resource &&
+          !filter_resource && !calibration_resource && !frequency_resource && !gray_resource && !solar_resource &&
           !ntp_resource && r.path != "/api/control/v1/schedules" &&
           r.path != "/api/control/v1/network" && !scoped_resource)))
         return http_error(404, "not_found");
@@ -1429,6 +1499,8 @@ HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view p
         return http_error(400, "invalid_json");
     if (pending_transaction_)
         return http_error(409, "network_change_pending");
+    if (solar_resource)
+        return solar_edit(*root);
     if (filter_resource) {
         if (r.body_view().size() > hardware::FilterSettings::maximum_document_bytes + 256)
             return http_error(413, "resource_body_too_large");
@@ -1798,11 +1870,11 @@ HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view p
     if (!hardware_write && !drive_resource && validated->enabled &&
         scheduler_.message_recovery_required())
         return http_error(409, "message_recovery_required");
-    if (!hardware_write && !drive_resource && validated->enabled && store_.message_schedule() &&
+    if (!store_.solar() && !hardware_write && !drive_resource && validated->enabled && store_.message_schedule() &&
         store_.message_schedule()->enabled)
         return http_error(409, "message_schedule_enabled");
     if (!hardware_write && !drive_resource && validated->enabled &&
-        !validated->wspr_dial_frequency_hz)
+        !store_.solar() && !validated->wspr_dial_frequency_hz)
         return http_error(400, "standalone_frequency_required");
     const bool absent_station = validated->callsign.empty() && validated->locator.empty();
     if (!drive_resource && absent_station &&
@@ -1864,6 +1936,12 @@ HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view p
              : !encoding::wspr_type1_from_station(validated->callsign, validated->locator,
                                                   validated->power_dbm)))
         return http_error(400, "unsupported_station_encoding");
+    if (store_.solar() && existing &&
+        (validated->wspr_dial_frequency_hz != existing->wspr_dial_frequency_hz ||
+         validated->gray_line != existing->gray_line ||
+         validated->gps.value_or(hardware::GpsSettings{}).daylight !=
+             existing->gps.value_or(hardware::GpsSettings{}).daylight))
+        return http_error(409, "use_solar_settings");
     auto response = scheduler_.command(
         "CONFIG " + candidate, drive_resource   ? standalone::Scheduler::ConfigPurpose::Drive
                                : hardware_write ? standalone::Scheduler::ConfigPurpose::Hardware

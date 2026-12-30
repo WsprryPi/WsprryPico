@@ -167,7 +167,6 @@ try {
       await checkSi5351({evaluate,section,click,idle,capture});
       pass('native Si5351 conditional controls, validation focus, draft isolation, atomic save and direct restoration');
       await checkGps({evaluate,section,click,idle,capture,telemetryFixture:process.env.WSPRRY_PICO_GPS_RESOURCE_DRIVER?JSON.parse(execFileSync(process.env.WSPRRY_PICO_GPS_RESOURCE_DRIVER,{encoding:'utf8'})):null});
-      await checkGrayLine({evaluate,section,idle,capture});
       pass('native GPS pin/timing validation focus, QLG3 receive-only protection, atomic save and separate qualification');
       await checkControlAlignment({evaluate,send,section,output:path.join(output,'alignment')});
       pass('content-sized RF/GPS control alignment across engines, labels, help, locks, breakpoints and zoom');
@@ -302,8 +301,8 @@ try {
     assert.equal(await evaluate('radio.authenticated || localAuthenticated'),false);assert.equal(await evaluate('cancelLogoutCount'),1);
     assert.equal(await evaluate('document.getElementById("local-access").open'),false);
     pass('cancelled late login cannot ghost-unlock and cleans only its serialized session');
-    for(const [button,resource,editor] of [['rf-calibration-read','rf-calibration','calibrationEditor'],['ntp-timeout-read','ntp-timeout','ntpTimeoutEditor'],['gpio-drive-read','gpio-drive','driveEditor'],['gray-line-1-read','gray-line','grayLineEditor']]) {
-      await navigate();await login();await section(resource==='gpio-drive'?'radio-pins':resource==='gray-line'?'advanced-scheduling':'time-calibration');
+    for(const [button,resource,editor] of [['rf-calibration-read','rf-calibration','calibrationEditor'],['ntp-timeout-read','ntp-timeout','ntpTimeoutEditor'],['gpio-drive-read','gpio-drive','driveEditor'],['solar-1-read','solar','grayLineEditor']]) {
+      await navigate();await login();await section(resource==='gpio-drive'?'radio-pins':resource==='solar'?'advanced-scheduling':'time-calibration');
       await evaluate(`${editor}.invalidate();controls(online)`);
       await evaluate(`globalThis.editorRequest=radio.request.bind(radio);globalThis.editorRead=radio.publicRead.bind(radio);globalThis.editorOrder=[];radio.request=async(...args)=>{editorOrder.push(args[0]);return editorRequest(...args)};radio.publicRead=async(...args)=>{if(args[0]==='${resource}'&&!globalThis.releaseEditor)await new Promise(resolve=>globalThis.releaseEditor=resolve);return editorRead(...args)}`);
       await click(button);await until(()=>evaluate('!!globalThis.releaseEditor'),'held editor');
@@ -353,10 +352,11 @@ try {
       await navigate();await login();
       await checkSi5351({evaluate,section,click,idle,capture});
       await checkGps({evaluate,section,click,idle,capture});
-      await checkGrayLine({evaluate,section,idle,capture});
       pass('consumer encrypted RF/GPS controls retain conditional validation, atomic saves, relocated policy readback, and lock state');
       await checkControlAlignment({evaluate,send,section,output:path.join(output,'alignment')});
       pass('encrypted RF/GPS control alignment across engines, labels, help, locks, breakpoints and zoom');
+      await checkGrayLine({evaluate,section,idle,capture});
+      assert(await evaluate("['automatic-beacon-settings','standalone-frequency-form'].every(id=>document.getElementById(id).hidden)"));
     }
     await control({op:'hardware_save_review'});
     await navigate();if(carrier!=='engineering')await login();

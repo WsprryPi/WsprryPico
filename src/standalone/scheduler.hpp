@@ -18,6 +18,7 @@ class Scheduler {
     std::string gray_line_status() const;
     std::optional<std::uint64_t> next_wspr_start() const;
     bool pause_message();
+    std::string_view solar_selection() const;
     // Explicit authenticated native stop: suspend, reconcile scheduler-owned
     // output, then durably disable both schedules. No foreign-owner takeover.
     std::string stop_schedules();
@@ -101,6 +102,10 @@ class Scheduler {
     std::string status(const execution::ServiceStatus* observation = nullptr) const;
 
   private:
+    std::optional<Period> solar_period(std::uint64_t utc, std::uint64_t raw,
+                                       std::string_view* hold = nullptr) const;
+    std::optional<DialChoice> solar_choice(std::uint64_t utc, std::uint64_t raw) const;
+    void poll_skip();
     bool poll_message();
     bool finish_message_pause();
     bool prepare_frame(const encoding::WsprFrame& frame, std::uint64_t slot,

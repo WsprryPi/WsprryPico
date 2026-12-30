@@ -3,7 +3,7 @@
 #include <array>
 #include <string_view>
 namespace wsprrypico::network {
-inline constexpr std::array<std::string_view, 25> public_read_resources = {
+inline constexpr std::array<std::string_view, 26> public_read_resources = {
     "capabilities",
     "pins",
     "operations",
@@ -29,5 +29,6 @@ inline constexpr std::array<std::string_view, 25> public_read_resources = {
     "amplifier-timing",
     "si5351",
     "gray-line",
+    "solar",
 };
 }

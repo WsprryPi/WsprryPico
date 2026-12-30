@@ -597,6 +597,9 @@ struct Driver {
             // without a dial. No device, clock qualification or RF is involved.
             for (auto* fixture : {&f, &engineering}) {
                 check(fixture->scheduler.idle());
+                // Seed a fresh pre-Solar device for the legacy no-dial scenario.
+                fixture->flash = network_test::Flash{};
+                check(fixture->store.load());
                 auto config = standalone::parse_config(network_test::config);
                 check(config.has_value());
                 config->enabled = true;

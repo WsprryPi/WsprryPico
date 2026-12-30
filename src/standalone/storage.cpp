@@ -1,6 +1,7 @@
 #include "standalone/storage.hpp"
 
 #include "standalone/progress.hpp"
+#include "standalone/solar_record.hpp"
 #include "runtime/input_buffer.hpp"
 
 #include <algorithm>
@@ -31,43 +32,79 @@ std::uint32_t crc32(std::span<const std::uint8_t> bytes) {
     }
     return ~crc;
 }
+constexpr std::uint64_t legacy_magic = 0x32524f5453505757ULL;
+constexpr std::uint64_t sector_magic = 0x33524f5453505757ULL;
 bool erased(std::span<const std::uint8_t> bytes) {
     return std::all_of(bytes.begin(), bytes.end(), [](auto byte) { return byte == 255; });
 }
 } // namespace
+bool Journal::load_settings(bool reset_recovery) {
+    // An old-format reader must continue to reject a sector-format bank.
+    // Only the configuration and draft owners opt in to mixed-bank migration.
+    size_ = 2048;
+    std::array<std::uint8_t, 8> magic{};
+    for (std::size_t bank : {0, 4096}) {
+        if (!flash_.read(base_ + bank, magic))
+            return healthy_ = false;
+        if (get(magic) == sector_magic)
+            size_ = 4096;
+    }
+    return load(reset_recovery);
+}
+bool Journal::append_sector(std::string data) {
+    if (size_ != 2048 && size_ != 4096)
+        return false;
+    const auto prior = size_;
+    size_ = 4096;
+    if (append(std::move(data)))
+        return true;
+    size_ = prior;
+    return false;
+}
 bool Journal::load(bool reset_recovery) {
     healthy_ = false;
     sequence_ = 0;
     data_.clear();
-    if ((size_ != 256 && size_ != 2048) || base_ % 4096 || base_ > 8192)
+    if ((size_ != 256 && size_ != 2048 && size_ != 4096) || base_ % 4096 || base_ > 8192)
         return false;
     std::vector<std::uint8_t> record(size_);
     bool ignored_torn_record = false;
+    // A sector-sized reader can migrate a pair of old half-sector records.
+    // Never reinterpret a damaged sector record as an older valid generation.
+    std::uint64_t newest_legacy = 0, oldest_sector = UINT64_MAX;
     for (std::size_t offset = 0; offset < 8192; offset += size_) {
         if (!flash_.read(base_ + offset, record))
             return false;
-        if (erased(record))
-            continue;
-        const auto bytes = std::span(record);
-        const auto checksum = crc32(bytes.first(size_ - 4));
-        const auto seq = get(bytes.subspan(8, 8)), length = get(bytes.subspan(16, 4));
-        const bool valid = get(bytes.first(8)) == 0x32524f5453505757ULL && seq > 0 &&
-                           length <= size_ - 64 && get(bytes.last(4)) == checksum;
-        if (!valid) {
-            if (reset_recovery) {
+        const auto bank = std::span(record);
+        const bool wide = size_ == 4096 && get(bank.first(8)) == sector_magic;
+        const auto stride = wide ? size_ : std::min<std::size_t>(size_, 2048);
+        for (std::size_t pos = 0; pos < size_; pos += stride) {
+            const auto bytes = bank.subspan(pos, stride);
+            if (erased(bytes))
+                continue;
+            const auto seq = get(bytes.subspan(8, 8)), length = get(bytes.subspan(16, 4));
+            if (get(bytes.first(8)) != (wide ? sector_magic : legacy_magic) || !seq ||
+                length > stride - 64 || get(bytes.last(4)) != crc32(bytes.first(stride - 4))) {
+                if (!reset_recovery)
+                    return false;
                 ignored_torn_record = true;
                 continue;
             }
-            return false;
-        } // Never resurrect an older enabled config or replay an ambiguous slot.
-        if (seq == sequence_)
-            return false;
-        if (seq > sequence_) {
-            sequence_ = seq;
-            latest_ = offset;
-            data_.assign(reinterpret_cast<const char*>(record.data() + 32), length);
+            if (wide)
+                oldest_sector = std::min(oldest_sector, seq);
+            else
+                newest_legacy = std::max(newest_legacy, seq);
+            if (seq == sequence_)
+                return false;
+            if (seq > sequence_) {
+                sequence_ = seq;
+                latest_ = offset + pos;
+                data_.assign(reinterpret_cast<const char*>(bytes.data() + 32), length);
+            }
         }
     }
+    if (size_ == 4096 && oldest_sector != UINT64_MAX && newest_legacy >= oldest_sector)
+        return false;
     if (ignored_torn_record && sequence_ == 0)
         return false;
     healthy_ = true;
@@ -106,7 +143,7 @@ bool Journal::append(std::string data) {
     }
     std::fill(record.begin(), record.end(), 255);
     auto bytes = std::span(record);
-    put(bytes.first(8), 0x32524f5453505757ULL);
+    put(bytes.first(8), size_ == 4096 ? sector_magic : legacy_magic);
     put(bytes.subspan(8, 8), sequence_ + 1);
     put(bytes.subspan(16, 4), data.size());
     std::copy(data.begin(), data.end(), record.begin() + 32);
@@ -355,16 +392,29 @@ std::string state_record(const std::optional<Config>& config,
 bool Store::load(bool reset_recovery) {
     healthy_ = false;
     current_.reset();
+    solar_.reset();
+    rotation_ = {};
     logging_ = {};
     filters_ = {};
     message_.reset();
     message_in_flight_ = false;
+    wspr_watermark_ = 0;
     watermark_ = 0;
     last_message_start_ = 0;
-    if (!config_.load(reset_recovery) || !cursor_.load())
+    if (!config_.load_settings(reset_recovery) || !cursor_.load())
         return false;
     if (!config_.data().empty()) {
-        const auto root = execution::json::parse(config_.data());
+        auto state = std::string_view(config_.data());
+        if (config_.record_size() == 4096) {
+            const auto split = state.find('\0');
+            if (split > max_state_bytes)
+                return false;
+            solar_ = SolarRecord::decode(state.substr(split + 1));
+            if (!solar_)
+                return false;
+            state = state.substr(0, split);
+        }
+        const auto root = execution::json::parse(state);
         if (!root)
             return false;
         if (root->get("schema")) {
@@ -411,19 +461,33 @@ bool Store::load(bool reset_recovery) {
                 return false;
             if (root->get("message_schedule")->raw != "null") {
                 message_ = parse_message_schedule(*root->get("message_schedule"));
-                if (!message_ || (current_ && current_->enabled && message_->enabled))
+                if (!message_ || (!solar_ && current_ && current_->enabled && message_->enabled))
                     return false;
             } else if (!logs)
                 return false;
         } else {
-            current_ = parse_stored_config(config_.data());
+            current_ = parse_stored_config(std::string(state));
             if (!current_)
                 return false;
         }
     }
+    if (solar_ && (!current_ || (current_->enabled && solar_->lists[0].hz.empty())))
+        return false;
     if (!cursor_.data().empty()) {
         const auto& value = cursor_.data();
-        if (value.starts_with('{')) {
+        if (value.starts_with("WSC3")) {
+            if (!solar_ || value.size() != 29)
+                return false;
+            const auto bytes = std::span(reinterpret_cast<const std::uint8_t*>(value.data()), value.size());
+            watermark_ = get(bytes.subspan(4, 8));
+            last_message_start_ = get(bytes.subspan(12, 8));
+            wspr_watermark_ = get(bytes.subspan(20, 8));
+            message_in_flight_ = bytes[28] == 1;
+            if (bytes[28] > 1 || last_message_start_ > watermark_ ||
+                (message_in_flight_ && (!watermark_ || last_message_start_ != watermark_)) ||
+                (!watermark_ && !wspr_watermark_))
+                return false;
+        } else if (value.starts_with('{')) {
             const auto cursor = execution::json::parse(value);
             if (!cursor ||
                 !execution::json::fields(*cursor, {"schema", "watermark_ns", "message_in_flight",
@@ -448,18 +512,57 @@ bool Store::load(bool reset_recovery) {
                 return false;
         }
     }
+    if (!cursor_.data().starts_with("WSC3"))
+        wspr_watermark_ = watermark_;
     healthy_ = true;
     return true;
 }
+bool Store::append_settings(std::string text) {
+    if (!solar_)
+        return config_.append(std::move(text));
+    auto packed = SolarRecord::encode(*solar_);
+    if (!packed)
+        return false;
+    text.push_back('\0');
+    text += *packed;
+    return config_.append_sector(std::move(text));
+}
+bool Store::apply_solar(const SolarSettings& settings) {
+    if (!healthy() || !current_ || settings.lists[0].hz.empty() || message_in_flight_)
+        return false;
+    auto packed = SolarRecord::encode(settings);
+    if (!packed)
+        return false;
+    auto selected = settings;
+    auto previous = solar_.value_or(SolarSettings::migrate(*current_));
+    auto state = state_record(current_, message_, logging_, filters_);
+    if (!fits(state.size()))
+        return false;
+    state.push_back('\0');
+    state += *packed;
+    if (!config_.append_sector(std::move(state))) {
+        healthy_ = config_.workspace_refused();
+        return false;
+    }
+    rotation_.applied(previous, selected);
+    solar_ = std::move(selected);
+    return true;
+}
 bool Store::save(const Config& config) {
+    // A single-dial or legacy beacon edit cannot replace an applied Solar policy.
+    if (solar_ && (!current_ || config.wspr_dial_frequency_hz != current_->wspr_dial_frequency_hz ||
+                   config.gray_line != current_->gray_line ||
+                   config.gps.value_or(hardware::GpsSettings{}).daylight !=
+                       current_->gps.value_or(hardware::GpsSettings{}).daylight))
+        return false;
     const auto legacy = serialize_config(config);
     auto text = state_record(config, message_, logging_, filters_);
     if (!healthy() || !parse_config(legacy) || !fits(text.size()) ||
         !validate_rf_configuration(config, filters_).empty() ||
-        (config.enabled && message_ && message_->enabled))
+        (!solar_ && config.enabled && message_ && message_->enabled))
         return false;
     auto selected = config; // Allocate the runtime copy before the durable append.
-    if (!config_.append(std::move(text))) {
+    if (!append_settings(std::move(text))) {
         healthy_ = config_.workspace_refused();
         return false;
     }
@@ -480,7 +583,7 @@ bool Store::disable_schedules() {
     auto text = state_record(config, message, logging_, filters_);
     if (!fits(text.size()))
         return false;
-    if (!config_.append(std::move(text))) {
+    if (!append_settings(std::move(text))) {
         healthy_ = config_.workspace_refused();
         return false;
     }
@@ -494,7 +597,7 @@ bool Store::save_logging(logging::Settings settings) {
     auto text = state_record(current_, message_, settings, filters_);
     if (!fits(text.size()))
         return false;
-    if (!config_.append(std::move(text))) {
+    if (!append_settings(std::move(text))) {
         healthy_ = config_.workspace_refused();
         return false;
     }
@@ -509,7 +612,7 @@ bool Store::message_schedule_fits(const std::optional<MessageSchedule>& schedule
 }
 bool Store::save_message_schedule(const std::optional<MessageSchedule>& schedule) {
     if (!healthy() || !message_schedule_fits(schedule) ||
-        (schedule && schedule->enabled && current_ && current_->enabled))
+        (!solar_ && schedule && schedule->enabled && current_ && current_->enabled))
         return false;
     if (schedule) {
         const auto encoded = serialize_message_schedule(*schedule);
@@ -518,7 +621,7 @@ bool Store::save_message_schedule(const std::optional<MessageSchedule>& schedule
             return false;
     }
     auto selected = schedule;
-    if (!config_.append(state_record(current_, schedule, logging_, filters_))) {
+    if (!append_settings(state_record(current_, schedule, logging_, filters_))) {
         healthy_ = config_.workspace_refused();
         return false;
     }
@@ -536,7 +639,7 @@ bool Store::save_filters(const hardware::FilterSettings& settings) {
     auto text = state_record(current_, message_, logging_, selected);
     if (!fits(text.size()))
         return false;
-    if (!config_.append(std::move(text))) {
+    if (!append_settings(std::move(text))) {
         healthy_ = config_.workspace_refused();
         return false;
     }
@@ -545,7 +648,7 @@ bool Store::save_filters(const hardware::FilterSettings& settings) {
 }
 bool Store::reserve_cursor(std::uint64_t utc_ns, bool flight) {
     const auto message_start = flight ? utc_ns : last_message_start_;
-    const auto data =
+    auto data =
         message_ || flight || message_start
             ? "{\"schema\":\"standalone-cursor/2\",\"watermark_ns\":" +
                   execution::json::quote(std::to_string(utc_ns)) +
@@ -553,6 +656,15 @@ bool Store::reserve_cursor(std::uint64_t utc_ns, bool flight) {
                   ",\"last_message_start_ns\":" + execution::json::quote(std::to_string(message_start)) +
                   "}"
             : std::to_string(utc_ns);
+    if (solar_) {
+        data.assign("WSC3");
+        data.resize(29);
+        auto bytes = std::span(reinterpret_cast<std::uint8_t*>(data.data()), data.size());
+        put(bytes.subspan(4, 8), utc_ns);
+        put(bytes.subspan(12, 8), message_start);
+        put(bytes.subspan(20, 8), wspr_watermark_);
+        bytes[28] = flight;
+    }
     if (!cursor_.append(data)) {
         healthy_ = false;
         return false;
@@ -563,7 +675,18 @@ bool Store::reserve_cursor(std::uint64_t utc_ns, bool flight) {
     return true;
 }
 bool Store::reserve(std::uint64_t utc_ns) {
-    return healthy() && !message_in_flight_ && utc_ns > watermark_ && reserve_cursor(utc_ns, false);
+    if (!healthy() || message_in_flight_ || utc_ns <= std::max(watermark_, wspr_watermark_))
+        return false;
+    wspr_watermark_ = utc_ns;
+    return reserve_cursor(utc_ns, false);
+}
+bool Store::skip(std::uint64_t utc_ns) {
+    if (!healthy() || !solar_ || utc_ns <= wspr_watermark_)
+        return false;
+    wspr_watermark_ = utc_ns;
+    // The persisted flight barrier forces recovery on interruption. Fold the
+    // skip into its clearance instead of touching flash during a keyed job.
+    return message_in_flight_ || reserve_cursor(watermark_, false);
 }
 bool Store::reserve_message(std::uint64_t utc_ns) {
     return healthy() && !message_in_flight_ && utc_ns > watermark_ && reserve_cursor(utc_ns, true);
@@ -589,7 +712,7 @@ bool Journal::purge_history() {
         return false;
     std::vector<std::uint8_t> record(size_, 255);
     auto bytes = std::span(record);
-    put(bytes.first(8), 0x32524f5453505757ULL);
+    put(bytes.first(8), size_ == 4096 ? sector_magic : legacy_magic);
     put(bytes.subspan(8, 8), sequence_ + 1);
     put(bytes.subspan(16, 4), data_.size());
     std::copy(data_.begin(), data_.end(), record.begin() + 32);

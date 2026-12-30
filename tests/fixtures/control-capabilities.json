@@ -516,6 +516,18 @@
     "max_network_connections": 2,
     "max_pending_connections": 1,
     "max_handshakes": 1,
-    "max_body_bytes": 32768
+    "max_body_bytes": 32768,
+    "solar": {
+      "schema": "solar",
+      "read": "/api/control/v1/solar",
+      "write": "/api/control/v1/solar",
+      "method": "PUT",
+      "activation": "explicit_apply",
+      "entries_per_list": 32,
+      "maximum_record_bytes": 2047,
+      "rotation": "ram",
+      "dial_units": "Hz",
+      "autosave_ms": 800
+    }
   }
 }

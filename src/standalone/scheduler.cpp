@@ -79,6 +79,96 @@ std::optional<Config> Scheduler::station_snapshot(const Config& saved) const {
     result.locator = locator->data();
     return result;
 }
+std::optional<Period> Scheduler::solar_period(std::uint64_t utc, std::uint64_t raw,
+                                              std::string_view* hold) const {
+    if (!store_.solar() || !store_.config())
+        return {};
+    const auto& settings = *store_.solar();
+    if (!settings.enabled)
+        return Period::Basic;
+    const auto& c = *store_.config();
+    auto position = [&](bool gps) -> std::optional<time::gps::SolarPosition> {
+        if (gps && (!c.gps || !c.gps->enabled || !gps_position_ ||
+                    raw < gps_position_->observed_raw_ns ||
+                    raw - gps_position_->observed_raw_ns > c.gps->position_maximum_age_s * ns))
+            return {};
+        auto p = gps ? gps_position_ : grid_center(c.locator);
+        if (!p || !time::gps::locator(*p))
+            return {};
+        return time::gps::solar_position(*p, utc);
+    };
+    const auto ordinary = position(settings.ordinary_gps);
+    const auto gray = !settings.windows.enabled() || settings.windows.gps == settings.ordinary_gps
+                          ? ordinary : position(settings.windows.gps);
+    return settings.select(ordinary, gray, hold);
+}
+std::optional<DialChoice> Scheduler::solar_choice(std::uint64_t utc, std::uint64_t raw) const {
+    const auto period = solar_period(utc, raw);
+    if (!period)
+        return {};
+    return store_.rotation().preview(*store_.solar(), *period);
+}
+std::string_view Scheduler::solar_selection() const {
+    if (!store_.config())
+        return "unconfigured";
+    if (!store_.solar())
+        return "unconfigured";
+    const auto now = service_.clock_snapshot();
+    if (!clock_ready(now, service_.config()))
+        return "waiting_for_time";
+    std::string_view hold = "unconfigured";
+    const auto period = solar_period(now.utc_now_ns, now.monotonic_now_ns, &hold);
+    if (!period)
+        return hold;
+    const auto choice = store_.rotation().preview(*store_.solar(), *period);
+    if (!choice)
+        return "missing_dial";
+    const auto index = static_cast<unsigned>(*period);
+    constexpr std::string_view skips[] = {"basic_skip", "day_skip", "night_skip", "morning_skip",
+                                          "evening_skip"};
+    if (!choice->hz)
+        return skips[index];
+    auto selected = *store_.config();
+    selected.wspr_dial_frequency_hz = choice->hz;
+    if (!wspr_frequency_allowed(selected, service_.config().minimum_frequency_nhz,
+                                service_.config().maximum_frequency_nhz))
+        return "frequency_refused";
+    constexpr std::string_view names[] = {"basic", "day", "night", "morning", "evening"};
+    return names[index];
+}
+void Scheduler::poll_skip() {
+    if (!store_.solar() || !store_.healthy() || !store_.config() || !store_.config()->enabled ||
+        suspended_ || reboot_required_ || pair_ || message_recovery_required() ||
+        (!message_job_ && !idle()))
+        return;
+    const auto now = service_.clock_snapshot();
+    if (!clock_ready(now, service_.config()))
+        return;
+    // An occurrence is due only within its accepted UTC launch second.
+    const auto second = now.utc_now_ns / ns;
+    if (second % 120 != 1)
+        return;
+    const auto& c = *store_.config();
+    const auto slot = second * ns;
+    if (slot <= store_.wspr_watermark() || (c.expires_utc_s && second >= c.expires_utc_s) ||
+        !std::any_of(c.schedules.begin(), c.schedules.end(), [&](const auto& schedule) {
+            return schedule.period_s && (second - 1) % schedule.period_s == schedule.phase_s;
+        }))
+        return;
+    const auto choice = solar_choice(slot, now.monotonic_now_ns);
+    if (!choice || choice->hz)
+        return;
+    const auto station = station_snapshot(c);
+    if (!station || !encoding::wspr_plan(station->callsign, station->locator, station->power_dbm))
+        return;
+    const auto confirmed = service_.clock_snapshot();
+    if (!clock_ready(confirmed, service_.config()) || confirmed.model_generation != now.model_generation ||
+        confirmed.utc_now_ns / ns != second || service_.maintenance() ||
+        solar_choice(slot, confirmed.monotonic_now_ns) != choice)
+        return;
+    if (store_.skip(slot))
+        store_.rotation().consume(*store_.solar(), *choice, slot);
+}
 Scheduler::GraySelection Scheduler::gray_selection(std::uint64_t utc, std::uint64_t raw) const {
     const auto& c = store_.config();
     if (!c || !c->gray_line.enabled())
@@ -115,7 +205,18 @@ std::optional<encoding::MorseMessage> Scheduler::selected_message(std::uint64_t 
     if (!store_.message_schedule())
         return {};
     auto message = store_.message_schedule()->message;
-    const auto* gray = gray_period(gray_selection(utc, raw));
+    const GrayLinePeriod* gray = nullptr;
+    if (store_.solar()) {
+        const auto period = solar_period(utc, raw);
+        if (!period)
+            return {};
+        if (*period == Period::Morning)
+            gray = &store_.solar()->windows.morning;
+        if (*period == Period::Evening)
+            gray = &store_.solar()->windows.evening;
+    } else {
+        gray = gray_period(gray_selection(utc, raw));
+    }
     if (!gray || !gray->message_frequency_nhz)
         return message;
     const auto frequency = *gray->message_frequency_nhz;
@@ -145,6 +246,10 @@ std::optional<encoding::MorseMessage> Scheduler::selected_message(std::uint64_t 
 }
 bool Scheduler::occurrence_allowed(std::uint64_t first, std::uint64_t last,
                                    std::uint64_t raw) const {
+    if (store_.solar()) {
+        const auto initial = solar_period(first, raw);
+        return initial && initial == solar_period(last, raw);
+    }
     return gray_selection(first, raw) == gray_selection(last, raw) &&
            daylight_allowed(first, raw) && daylight_allowed(last, raw);
 }
@@ -173,6 +278,8 @@ std::string Scheduler::gray_line_status() const {
            ",\"prolonged_window\":" + (prolonged ? "true}" : "false}");
 }
 Scheduler::BeaconWindow Scheduler::beacon_window(std::uint64_t utc, std::uint64_t raw) const {
+    if (store_.solar())
+        return solar_period(utc, raw) ? BeaconWindow::Open : BeaconWindow::Closed;
     using Daylight = hardware::GpsSettings::Daylight;
     const auto gray = gray_selection(utc, raw);
     if (gray == GraySelection::Morning || gray == GraySelection::Evening)
@@ -258,6 +365,7 @@ void Scheduler::poll() {
     service_.poll();
     if (service_.maintenance())
         return; // No slot/watermark reservation while USB maintenance is pending.
+    poll_skip();
     if (poll_message())
         return;
     if (pair_) {
@@ -277,22 +385,26 @@ void Scheduler::poll() {
         auto slot = (now.utc_now_ns / period) * period + phase;
         if (slot <= now.utc_now_ns)
             slot += period;
-        if (slot > store_.watermark())
+        if (slot > std::max(store_.watermark(), store_.wspr_watermark()))
             candidate = std::min(candidate, slot);
     }
     if (candidate <= now.utc_now_ns || candidate - now.utc_now_ns > 10 * ns ||
         candidate - now.utc_now_ns < 2 * ns)
         return;
     const auto& c = *store_.config();
-    if (!c.wspr_dial_frequency_hz) {
+    const auto choice = solar_choice(candidate, now.monotonic_now_ns);
+    if (store_.solar() && (!choice || !choice->hz))
+        return;
+    if (!choice && !c.wspr_dial_frequency_hz) {
         last_error_ = execution::ErrorCode::FrequencyRejected;
         return;
     }
-    const auto* gray = gray_period(gray_selection(candidate, now.monotonic_now_ns));
-    const auto dial = gray && gray->wspr_dial_frequency_hz ? gray->wspr_dial_frequency_hz
-                                                           : c.wspr_dial_frequency_hz;
+    const auto* gray = choice ? nullptr : gray_period(gray_selection(candidate, now.monotonic_now_ns));
+    const auto dial = choice ? std::optional(choice->hz)
+                             : gray && gray->wspr_dial_frequency_hz ? gray->wspr_dial_frequency_hz
+                                                                    : c.wspr_dial_frequency_hz;
     const auto tones = wspr_tones(*dial);
-    if (!tones || (gray && gray->wspr_dial_frequency_hz &&
+    if (!tones || ((choice || (gray && gray->wspr_dial_frequency_hz)) &&
                    !std::all_of(tones->begin(), tones->end(), [&](auto tone) {
                        return tone >= service_.config().minimum_frequency_nhz &&
                               tone <= service_.config().maximum_frequency_nhz &&
@@ -327,6 +439,10 @@ void Scheduler::poll() {
             !time::inverse(now, final_slot + required_tail, complete_raw_end))
             return;
     }
+    // A future keyed occurrence has priority if this plan would occupy its preparation window.
+    if (const auto message = next_message_start();
+        message && *message <= final_slot + required_tail + std::max(10 * ns, message_lead_ns() + ns))
+        return;
     if (!request("HELLO", execution::HelloBody{{execution::session_version}}).ok)
         return;
     auto response = request("CLAIM", execution::ClaimBody{local_id, plan->count == 2 ? 60000U : 5000U});
@@ -334,9 +450,24 @@ void Scheduler::poll() {
         last_error_ = response.error;
         return;
     }
+    if (choice) {
+        const auto commit = service_.clock_snapshot();
+        if (service_.maintenance() || !clock_ready(commit, service_.config()) ||
+            commit.model_generation != now.model_generation || commit.utc_now_ns >= candidate ||
+            candidate - commit.utc_now_ns < 2 * ns ||
+            solar_choice(candidate, commit.monotonic_now_ns) != choice ||
+            !occurrence_allowed(candidate, final_slot, commit.monotonic_now_ns)) {
+            (void)request("RELEASE");
+            return;
+        }
+    }
     // Durable at-most-once reservation BEFORE preparation/arming. A failure
     // after this point skips the occurrence; it never retries an ambiguous job.
     if (!store_.reserve(final_slot)) {
+        (void)request("RELEASE");
+        return;
+    }
+    if (choice && !store_.rotation().consume(*store_.solar(), *choice, candidate)) {
         (void)request("RELEASE");
         return;
     }
@@ -401,10 +532,10 @@ std::optional<std::uint64_t> Scheduler::next_wspr_start() const {
     const auto now = service_.clock_snapshot();
     if (!store_.healthy() || !store_.config() || !store_.config()->enabled || suspended_ ||
         reboot_required_ || !clock_ready(now, service_.config()) || !idle() || pair_ ||
-        (store_.message_schedule() && store_.message_schedule()->enabled))
+        (!store_.solar() && store_.message_schedule() && store_.message_schedule()->enabled))
         return {};
     const auto& c = *store_.config();
-    if (!c.wspr_dial_frequency_hz)
+    if (!store_.solar() && !c.wspr_dial_frequency_hz)
         return {};
     const auto station = station_snapshot(c);
     if (!station) return {};
@@ -417,7 +548,7 @@ std::optional<std::uint64_t> Scheduler::next_wspr_start() const {
         const auto phase = std::uint64_t{schedule.phase_s} * ns + ns;
         if (!period)
             continue;
-        const auto earliest = std::max(now.utc_now_ns + 2 * ns, store_.watermark() + 1);
+        const auto earliest = std::max(now.utc_now_ns + 2 * ns, std::max(store_.watermark(), store_.wspr_watermark()) + 1);
         auto slot = (earliest / period) * period + phase;
         if (slot < earliest)
             slot += period;
@@ -436,7 +567,19 @@ std::optional<std::uint64_t> Scheduler::next_wspr_start() const {
     if (!occurrence_allowed(candidate, candidate + (plan->count - 1) * slot_duration,
                             now.monotonic_now_ns))
         return {};
-    if (const auto* gray = gray_period(gray_selection(candidate, now.monotonic_now_ns));
+    if (store_.solar()) {
+        const auto choice = solar_choice(candidate, now.monotonic_now_ns);
+        if (!choice || !choice->hz)
+            return {};
+        if (const auto message = next_message_start();
+            message && *message <= candidate + tail + std::max(10 * ns, message_lead_ns() + ns))
+            return {};
+        auto selected = c;
+        selected.wspr_dial_frequency_hz = choice->hz;
+        if (!wspr_frequency_allowed(selected, service_.config().minimum_frequency_nhz,
+                                    service_.config().maximum_frequency_nhz))
+            return {};
+    } else if (const auto* gray = gray_period(gray_selection(candidate, now.monotonic_now_ns));
         gray && gray->wspr_dial_frequency_hz) {
         auto selected = c;
         selected.wspr_dial_frequency_hz = gray->wspr_dial_frequency_hz;
@@ -598,14 +741,16 @@ bool Scheduler::poll_message() {
         return true;
     if (!store_.message_schedule() || !store_.message_schedule()->enabled)
         return false;
-    if (pair_ || !idle() || suspended_ || reboot_required_ || !store_.healthy())
+    if (pair_)
+        return false;
+    if (!idle() || suspended_ || reboot_required_ || !store_.healthy())
         return true;
     const auto next = next_message_start();
     if (!next)
-        return true;
+        return !store_.solar();
     const auto now = service_.clock_snapshot();
     if (*next - now.utc_now_ns > std::max(10 * ns, message_lead_ns() + ns))
-        return true;
+        return !store_.solar();
     const auto selected = selected_message(*next, now.monotonic_now_ns);
     if (!selected)
         return true;
@@ -623,6 +768,11 @@ bool Scheduler::poll_message() {
     const auto claimed = request("CLAIM", execution::ClaimBody{local_id, 5000});
     if (!claimed.ok)
         return true;
+    if (store_.solar() && (service_.maintenance() || next_message_start() != next ||
+                           service_.clock_snapshot().model_generation != now.model_generation)) {
+        (void)request("RELEASE");
+        return true;
+    }
     if (!store_.reserve_message(*next)) {
         (void)request("RELEASE");
         message_recovery_required_ = true;
@@ -904,7 +1054,7 @@ std::string Scheduler::command(std::string_view line, ConfigPurpose purpose) {
          config->expires_utc_s != store_.config()->expires_utc_s ||
          config->wspr_dial_frequency_hz != store_.config()->wspr_dial_frequency_hz))
         return error("invalid_hardware_update");
-    if (!hardware_write && config->enabled && !config->wspr_dial_frequency_hz)
+    if (!hardware_write && config->enabled && !store_.solar() && !config->wspr_dial_frequency_hz)
         return error("standalone_frequency_required");
     if (!hardware_write && config->enabled && message_recovery_required())
         return error("message_recovery_required");
@@ -913,7 +1063,7 @@ std::string Scheduler::command(std::string_view line, ConfigPurpose purpose) {
         return error(conflict);
     if (!store_.config_fits(*config))
         return error("saved_settings_too_large");
-    if (!hardware_write && config->enabled && store_.message_schedule() &&
+    if (!store_.solar() && !hardware_write && config->enabled && store_.message_schedule() &&
         store_.message_schedule()->enabled)
         return error("message_schedule_enabled");
     if (!store_.healthy() ||

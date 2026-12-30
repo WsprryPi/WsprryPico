@@ -3,6 +3,7 @@
 #include "logging/logger.hpp"
 #include "standalone/config.hpp"
 #include "standalone/message_schedule.hpp"
+#include "standalone/solar.hpp"
 
 #include <span>
 
@@ -21,6 +22,8 @@ class Journal {
     Journal(Flash& flash, std::size_t base, std::size_t record_size)
         : flash_(flash), base_(base), size_(record_size) {}
     bool load(bool reset_recovery = false);
+    bool load_settings(bool reset_recovery = false);
+    bool append_sector(std::string data);
     bool purge_history();
     bool append(std::string data);
     bool workspace_refused() const { return workspace_refused_; }
@@ -55,6 +58,9 @@ class Store {
     explicit Store(Flash& flash) : config_(flash, 0, 2048), cursor_(flash, 8192, 256) {}
     bool load(bool reset_recovery = false);
     bool save(const Config& config);
+    const std::optional<SolarSettings>& solar() const { return solar_; }
+    bool apply_solar(const SolarSettings& settings);
+    SolarRotation& rotation() { return rotation_; }
     // One journal record disables both native schedules without changing their
     // settings, cursor, logging, or hardware configuration.
     bool disable_schedules();
@@ -67,6 +73,8 @@ class Store {
         return logging_;
     }
     bool reserve(std::uint64_t utc_ns);
+    bool skip(std::uint64_t utc_ns);
+    std::uint64_t wspr_watermark() const { return wspr_watermark_; }
     bool reserve_message(std::uint64_t utc_ns);
     bool clear_message_flight();
     bool save_message_schedule(const std::optional<MessageSchedule>& schedule);
@@ -123,11 +131,14 @@ class Store {
         return !capacity_refusal_;
     }
     mutable std::optional<std::size_t> capacity_refusal_;
+    bool append_settings(std::string text);
+    std::optional<SolarSettings> solar_;
+    SolarRotation rotation_;
     Journal config_, cursor_;
     logging::Settings logging_;
     hardware::FilterSettings filters_;
     std::optional<Config> current_;
-    std::uint64_t watermark_ = 0, last_message_start_ = 0;
+    std::uint64_t wspr_watermark_ = 0, watermark_ = 0, last_message_start_ = 0;
     std::optional<MessageSchedule> message_;
     bool message_in_flight_ = false;
     bool reserve_cursor(std::uint64_t utc_ns, bool flight);

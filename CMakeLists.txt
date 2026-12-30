@@ -139,6 +139,9 @@ add_library(wsprrypico_core
     src/encoding/wspr_plan.cpp
     src/standalone/dry_run_engine.cpp
     src/standalone/config.cpp
+    src/standalone/solar.cpp
+    src/standalone/solar_record.cpp
+    src/standalone/solar_document.cpp
     src/standalone/frequency_policy_engine.cpp
     src/standalone/storage.cpp
     src/history/boot_journal.cpp
@@ -238,6 +241,18 @@ endif()
 
 if(WSPRRY_PICO_BUILD_TESTS)
     enable_testing()
+    add_executable(solar_rotation_tests tests/solar_rotation_tests.cpp)
+    target_link_libraries(solar_rotation_tests PRIVATE wsprrypico_core)
+    target_compile_options(solar_rotation_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+    add_test(NAME solar_rotation COMMAND solar_rotation_tests)
+    add_executable(solar_journal_tests tests/solar_journal_tests.cpp)
+    target_link_libraries(solar_journal_tests PRIVATE wsprrypico_core)
+    target_compile_options(solar_journal_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+    add_test(NAME solar_journal COMMAND solar_journal_tests)
+    add_executable(solar_scheduler_tests tests/solar_scheduler_tests.cpp)
+    target_link_libraries(solar_scheduler_tests PRIVATE wsprrypico_rf)
+    target_compile_options(solar_scheduler_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+    add_test(NAME solar_scheduler COMMAND solar_scheduler_tests)
     add_executable(test_tone_api_tests tests/test_tone_api_tests.cpp)
     target_link_libraries(test_tone_api_tests PRIVATE wsprrypico_rf)
     target_compile_options(test_tone_api_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)

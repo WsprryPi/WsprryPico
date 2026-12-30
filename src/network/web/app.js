@@ -160,7 +160,7 @@ function radioSettingsError(error, editor = activeEditor) {
   // Automatic time/calibration reads report errors beside their controls.
   // They are not save results; explicit editor actions retain recovery below.
   if (loadingSettings && ['timeout','calibration','gray-line'].includes(editor)) return;
-  const [section,label] = editor==='gray-line' ? ['advanced-scheduling','Advanced Scheduling'] : ['timeout','calibration'].includes(editor) ? ['time-calibration','Time and calibration'] :
+  const [section,label] = editor==='gray-line' ? ['advanced-scheduling','Solar Scheduling'] : ['timeout','calibration'].includes(editor) ? ['time-calibration','Time and calibration'] :
     editor==='drive' ? ['radio-pins','Radio pins'] : ['radio-settings','WSPR Configuration'];
   notice(error.message+' Open '+label+' to read the result before another save. Your entry is preserved.',true);
   $('radio-result-reveal').href='/station#'+section;
@@ -294,8 +294,12 @@ const frequencyEditor = globalThis.WsprryStandaloneFrequency && $('standalone-fr
 if ($('rf-calibration-form')) $('rf-calibration-form').onsubmit = event => event.preventDefault();
 if ($('ntp-timeout-form')) $('ntp-timeout-form').onsubmit = event => event.preventDefault();
 const grayLineEditor = globalThis.WsprryGrayLine?.mount($('gray-line-controls'), {
-  exchange: (method,body,match)=>api('gray-line',method,body,match),
+  exchange: (method,body,match)=>api('solar',method,body,match),
   expectedTarget:()=>({device_id:localIdentity?.device_id || operationsTarget?.device_id || hostnameState?.target.device_id,boot_id:snapshot?.job.boot_id}),
+  onPolicy:active=>{
+    $('automatic-beacon-settings').hidden=active;
+    $('standalone-frequency-form').hidden=active;
+  },
   run:fn=>editorAction('gray-line',fn),
   afterSave:()=>refresh(),onError:error=>radioSettingsError(error,'gray-line')
 });
@@ -961,7 +965,7 @@ function controls(connected) {
   filterEditor?.setAvailability(!!connected && !nativeStopUnknown && !!snapshot && WsprryFilters.supported(capabilities?.filter_selector), !!connected && !nativeStopUnknown && controlsUnlocked() && !!snapshot && snapshot.job.owner_id === null && snapshot.job.output_active === false && ['empty','complete','aborted','missed'].includes(snapshot.job.state));
   timingEditor?.setPolicy(capabilities?.amplifier_timing);
   timingEditor?.setAvailability(!!connected && !nativeStopUnknown && !!snapshot, !!connected && !nativeStopUnknown && controlsUnlocked() && !!snapshot && snapshot.job.owner_id === null && snapshot.job.output_active === false && ['empty','complete','aborted','missed'].includes(snapshot.job.state));
-  grayLineEditor?.setAvailability(!!connected && !nativeStopUnknown && !!snapshot && WsprryControl.supported('gray_line',capabilities?.gray_line), !!connected && !nativeStopUnknown && controlsUnlocked() && !!snapshot && snapshot.job.owner_id === null && snapshot.job.output_active === false && ['empty','complete','aborted','missed'].includes(snapshot.job.state));
+  grayLineEditor?.setAvailability(!!connected && !nativeStopUnknown && !!snapshot && WsprryControl.supported('solar',capabilities?.solar), !!connected && !nativeStopUnknown && controlsUnlocked() && !!snapshot && snapshot.job.owner_id === null && snapshot.job.output_active === false && ['empty','complete','aborted','missed'].includes(snapshot.job.state));
   ntpTimeoutEditor?.setAvailability(!!connected && !nativeStopUnknown && !!snapshot, !!snapshot && snapshot.job.owner_id === null && snapshot.job.output_active === false && ['empty','complete','aborted','missed'].includes(snapshot.job.state));
   $('refresh').disabled = uiBusy();
   const idle = online && unlocked && !nativeStopUnknown && snapshot && snapshot.job.owner_id === null && snapshot.job.output_active === false && !['armed','running','failed'].includes(snapshot.job.state);
@@ -1493,6 +1497,7 @@ function checkedNativeStop(result, target) {
 }
 if ($('native-stop')) $('native-stop').onclick=()=>{
   if ($('native-stop').disabled) return;
+  grayLineEditor?.cancel?.();
   const target={...operationsTarget};
   return action(async()=>{
     try {
@@ -2219,7 +2224,7 @@ async function loadAllSettings() {
   loadingSettings=true;
   try {
     controls(true);
-    for(const [editor,field] of [[grayLineEditor,'gray-line-1-status'],[filterEditor,'filter-selector-controls'],[timingEditor,'amplifier-timing-status'],[frequencyEditor,'standalone-frequency-status'],[calibrationEditor,'rf-calibration-status'],[ntpTimeoutEditor,'ntp-timeout-status'],[driveEditor,'gpio-drive-status']]) {
+    for(const [editor,field] of [[grayLineEditor,'solar-1-status'],[filterEditor,'filter-selector-controls'],[timingEditor,'amplifier-timing-status'],[frequencyEditor,'standalone-frequency-status'],[calibrationEditor,'rf-calibration-status'],[ntpTimeoutEditor,'ntp-timeout-status'],[driveEditor,'gpio-drive-status']]) {
       try { await editor?.load(); } catch(error) { consolePut(field,error.message); }
     }
     let bootPins;
