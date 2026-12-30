@@ -322,5 +322,15 @@ int main() {
     assert(received.size() == 1);
     assert(std::abs(std::int64_t(received.back().capture_raw_ns) - 51'000'000'000LL) < 10'000);
     assert(input.cycle() && input.cycle()->raw_ns < 51'001'000'000ULL);
+    // The upper timestamp includes one extra microsecond of quantization.
+    gps_mock::read_delay_us = 9;
+    pulse(input, 53);
+    assert(input.status(gps_mock::us * 1000).find("pps_capture_bracket_invalid") ==
+           std::string::npos);
+    gps_mock::read_delay_us = 10;
+    pulse(input, 54);
+    assert(input.status(gps_mock::us * 1000).find("pps_capture_bracket_invalid") !=
+           std::string::npos);
+    gps_mock::read_delay_us = 0;
     input.close();
 }

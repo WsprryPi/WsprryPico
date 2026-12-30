@@ -363,6 +363,13 @@ if(WSPRRY_PICO_RF_RENDER_IN_RAM)
 else()
     set(rf_renderer_placement flash)
 endif()
+foreach(image IN LISTS wsprry_application_images)
+    add_custom_command(TARGET ${image} POST_BUILD
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_pps_capture.py
+                $<TARGET_FILE:${image}> VERBATIM)
+    set_property(TARGET ${image} APPEND PROPERTY LINK_DEPENDS
+                 ${CMAKE_SOURCE_DIR}/scripts/check_pps_capture.py)
+endforeach()
 foreach(image IN LISTS wsprry_rf_images)
     add_custom_command(TARGET ${image} POST_BUILD
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_rf_renderer.py

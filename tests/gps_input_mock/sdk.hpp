@@ -79,6 +79,7 @@ inline std::array<unsigned, 32> oeover{}, inover{};
 inline std::array<bool, 32> level{};
 inline std::array<unsigned, 8> pwm_pin{}, pwm_held{};
 inline std::array<std::uint64_t, 8> pwm_start{};
+inline unsigned read_delay_us = 0;
 inline unsigned irq_delay_us = 5;
 inline unsigned counter(unsigned slice, std::uint64_t at) {
     const auto gp = pwm_pin[slice];
@@ -210,6 +211,7 @@ inline void pwm_set_counter(unsigned s, unsigned n) {
     gps_mock::pwm_start[s] = gps_mock::us;
 }
 inline unsigned pwm_get_counter(unsigned s) {
+    gps_mock::us += gps_mock::read_delay_us;
     return gps_mock::counter(s, gps_mock::us);
 }
 inline void pwm_set_enabled(unsigned s, bool v) {

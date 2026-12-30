@@ -10,6 +10,7 @@
 #include "hardware/structs/pll.h"
 #include "hardware/structs/uart.h"
 #include "hardware/ticks.h"
+#include "hardware/timer.h"
 #include "hardware/uart.h"
 #include "pico/time.h"
 #include "time/capture_gap.hpp"
@@ -19,6 +20,39 @@
 
 namespace wsprrypico::time {
 namespace {
+struct PpsSample {
+    std::uint64_t before, after;
+    std::uint32_t count;
+    bool wrapped, high;
+};
+
+// Read the SDK default timer without a branch to a flash-resident SDK function.
+// Repeat if its high word changed across the low-word read.
+[[gnu::always_inline]] inline std::uint64_t raw_us() {
+    const auto* timer = PICO_DEFAULT_TIMER_INSTANCE();
+    for (;;) {
+        const auto hi = timer->timerawh;
+        const auto lo = timer->timerawl;
+        if (hi == timer->timerawh)
+            return (std::uint64_t{hi} << 32) | lo;
+    }
+}
+
+#if PICO_ON_DEVICE
+// Keep both timestamps and all intervening reads in SRAM. XIP cache misses
+// inside this interval can exceed the 10 us capture budget even at idle.
+[[gnu::noinline, gnu::noclone, gnu::aligned(32), gnu::section(".time_critical.pps_sample")]]
+#endif
+PpsSample capture_pps_sample(unsigned slice, unsigned pin) {
+    PpsSample s;
+    s.before = raw_us() * 1000ULL;
+    s.count = pwm_get_counter(slice);
+    s.wrapped = pwm_hw->intr & (1u << slice);
+    s.high = io_bank0_hw->io[pin].status & IO_BANK0_GPIO0_STATUS_INFROMPAD_BITS;
+    s.after = (raw_us() + 1) * 1000ULL;
+    return s;
+}
+
 PicoGpsInput* owner = nullptr;
 void uart_irq() {
     if (owner)
@@ -246,12 +280,8 @@ void PicoGpsInput::pps_interrupt() {
     const auto flags = gpio_get_irq_event_mask(settings_.pps_gp);
     if (!(flags & (GPIO_IRQ_EDGE_RISE | GPIO_IRQ_EDGE_FALL)))
         return;
-    const auto before = time_us_64() * 1000ULL;
-    const auto count = pwm_get_counter(pps_slice_);
-    const bool wrapped = pwm_hw->intr & (1u << pps_slice_);
-    const bool high =
-        io_bank0_hw->io[settings_.pps_gp].status & IO_BANK0_GPIO0_STATUS_INFROMPAD_BITS;
-    const auto after = (time_us_64() + 1) * 1000ULL;
+    const auto [before, after, count, wrapped, high] =
+        capture_pps_sample(pps_slice_, settings_.pps_gp);
     gpio_acknowledge_irq(settings_.pps_gp, flags);
     if (capture_blocked_.load(std::memory_order_acquire)) {
         pulses_.dropped.fetch_add(1, std::memory_order_relaxed);
