@@ -644,44 +644,51 @@ void retention() {
         REQUIRE(recovered.load() && recovered.record()->utc_rate_ppb == retained);
         REQUIRE(recovered.record()->rf == rf);
     }
-    // GPS values occupy a separately versioned historical cache. Neither raw
-    // ages nor RF authority are representable in the restart seed.
-    network_test::Flash gps_media;
-    Cache gps_cache(gps_media, device, topology);
-    REQUIRE(gps_cache.load());
-    Cache::Record::GpsPrior gps;
-    gps.settings_fingerprint = 0x12345678;
-    gps.boot = std::string(32, 'b'); gps.reference_utc_ns = epoch; gps.generation = 3;
-    gps.timer = {20000, 1000, 60};
-    gps.synthesizer = Cache::Record::GpsPrior::Rate{-10000, 2000, 30};
-    REQUIRE(gps_cache.stage_gps(gps) && gps_cache.flush(ns));
-    Cache gps_cold(gps_media, device, topology);
-    REQUIRE(gps_cold.load() && gps_cold.record()->gps == gps);
-    REQUIRE(gps_cold.record()->utc_rate_ppb == -19999);
-    REQUIRE(!gps_cold.record()->rf);
-    REQUIRE(gps_cold.record()->utc_skew_ppb == 2'000'000);
-    auto invalid_gps = gps; invalid_gps.timer.span_s = 9;
-    REQUIRE(!gps_cold.stage_gps(invalid_gps));
-    invalid_gps = gps; invalid_gps.settings_fingerprint = 0;
-    REQUIRE(!gps_cold.stage_gps(invalid_gps));
-    gps.timer.error_ppb = -20000;
-    REQUIRE(gps_cache.stage_gps(gps) && !gps_cache.flush(2 * ns));
-    REQUIRE(gps_cache.stage(-3000, source, {}, 1000) && gps_cache.flush(301 * ns));
-    Cache gps_with_ntp(gps_media, device, topology);
-    REQUIRE(gps_with_ntp.load() && gps_with_ntp.record()->gps == gps);
-    REQUIRE(gps_with_ntp.record()->utc_rate_ppb == -3000);
-    Cache gps_foreign(gps_media, std::string(32, 'd'), topology);
-    REQUIRE(!gps_foreign.load());
-    Cache gps_topology(gps_media, device, topology + 1);
-    REQUIRE(!gps_topology.load());
-    Torn gps_torn_media;
-    Cache gps_torn(gps_torn_media, device, topology);
-    REQUIRE(gps_torn.load() && gps_torn.stage_gps(gps) && gps_torn.flush(ns));
-    gps_torn_media.fail = true; gps.timer.error_ppb = 10000;
-    REQUIRE(gps_torn.stage_gps(gps) && !gps_torn.flush(301 * ns));
-    gps_torn_media.fail = false;
-    Cache gps_recovered(gps_torn_media, device, topology);
-    REQUIRE(gps_recovered.load() && gps_recovered.record()->gps->timer.error_ppb == -20000);
+    // Build legacy v3 payloads independently of the production writer.
+    for (bool gps_seed : {true, false}) {
+        network_test::Flash media;
+        Cache first(media, device, topology);
+        auto origin = source;
+        if (gps_seed)
+            origin.endpoint = 0x475053;
+        REQUIRE(first.load() && first.save(-3000, origin, {}, ns));
+        standalone::Journal legacy(media, 0, 256);
+        REQUIRE(legacy.load(true));
+        auto payload = legacy.data().substr(0, 114);
+        payload[4] = 3;
+        auto put = [&](std::uint64_t value, unsigned width) {
+            for (unsigned i = 0; i < width; ++i)
+                payload.push_back(char(value >> (8 * i)));
+        };
+        put(3, 1);
+        put(0x12345678, 8);
+        payload += source.boot;
+        put(epoch, 8);
+        put(3, 8);
+        put(20000, 4);
+        put(1000, 4);
+        put(60, 1);
+        put(std::uint32_t(-10000), 4);
+        put(2000, 4);
+        put(30, 1);
+        put(0, 3);
+        REQUIRE(payload.size() == 192 && legacy.append(payload));
+        Cache cold(media, device, topology);
+        REQUIRE(cold.load() && cold.healthy() && cold.sequence() == 2);
+        REQUIRE(!cold.flush(600 * ns) && cold.sequence() == 2);
+        REQUIRE(bool(cold.record()) == !gps_seed);
+        if (!gps_seed)
+            REQUIRE(cold.record()->utc_rate_ppb == -3000);
+        Cache foreign(media, std::string(32, 'd'), topology);
+        Cache mismatch(media, device, topology + 1);
+        REQUIRE(!foreign.load() && !mismatch.load());
+        REQUIRE(cold.save(-5000, source, {}, 601 * ns));
+        standalone::Journal updated(media, 0, 256);
+        REQUIRE(updated.load(true) && updated.data()[4] == 2);
+        Cache restarted(media, device, topology);
+        REQUIRE(restarted.load() && restarted.record() &&
+                restarted.record()->utc_rate_ppb == -5000 && restarted.record()->utc_source == source);
+    }
     // Unknown cache versions never make operational configuration unhealthy.
     standalone::Journal journal(flash, 0, 256);
     REQUIRE(journal.load(true));

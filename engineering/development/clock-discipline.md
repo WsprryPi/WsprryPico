@@ -16,7 +16,7 @@ The existing `rf-calibration` resource remains available for manual PPM. Its GET
 
 The legacy `ntp_rf_calibration` configuration field remains readable and round-trippable for saved-data and closed-view compatibility. It has no RF effect, including when an older saved configuration contains `true`. A manual calibration save clears it. RF selection reports no NTP availability and an unqualified `ntp_rf_rejected` candidate; older candidate-shaped fields are inert compatibility diagnostics. The separate NTP observation resource can still expose clock-fit diagnostics under its legacy field names; those grant no RF authority.
 
-The correction journal retains its 256-byte framing and device/topology bindings. Its independently versioned GPS cache payload is defined in the [GPS/PPS contract](gps-pps.md). Old RF-prior payloads can still be read so an upgrade does not invalidate the retained UTC seed; they are never applied to RF or newly learned by production. Console RF-prior availability is false. UTC rate/skew persistence and the operator's manual PPM remain separate. No settings erase, journal migration, or manual-correction reset is required.
+The correction journal retains its 256-byte framing and device/topology bindings. Clock estimates persist only when GPS is disabled. GPS calibration stays in RAM as described in the [GPS/PPS contract](gps-pps.md). Old RF-prior payloads can still be read so an upgrade does not invalidate the retained UTC seed; they are never applied to RF or newly learned by production. Console RF-prior availability is false. UTC rate/skew persistence and the operator's manual PPM remain separate. No settings erase, journal migration, or manual-correction reset is required.
 
 ## Measurement boundaries
 

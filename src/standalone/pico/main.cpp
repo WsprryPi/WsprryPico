@@ -616,12 +616,9 @@ int main() {
     }
     static GpsObservationContext gps_context{&network, &gps_input, &gps_calibration, loopback_nominal_hz};
     std::uint64_t ntp_cache_observed_raw_ns = 0;
-    std::uint64_t gps_cache_observed_raw_ns = 0;
-    const bool retained_binding = ntp_prior_loaded && ntp_retention.record() &&
-        (ntp_retention.record()->utc_source.endpoint != 0x475053 ||
-         (store.config() && ntp_retention.record()->gps &&
-          ntp_retention.record()->gps->settings_fingerprint ==
-            wsprrypico::standalone::NtpRetention::gps_fingerprint(*store.config())));
+    // Use the active boot configuration even if the receiver temporarily loses lock.
+    const bool ntp_only = !boot_gps || !boot_gps->enabled;
+    const bool retained_binding = ntp_only && ntp_prior_loaded && ntp_retention.record();
     const auto ntp_boot_rate = retained_binding
                                    ? std::optional(ntp_retention.record()->utc_rate_ppb)
                                    : std::nullopt;
@@ -2359,31 +2356,7 @@ int main() {
                                now_ms, routed, network.udp_generation());
         }
         const auto cache_now = monotonic_now(nullptr);
-        if (gps_opened && !gps_clock_fault && !boot_recovery && !reset_coordinator.pending() &&
-            store.config() && !scheduler.hardware_restart_required() &&
-            ntp_retention_topology() && !time_arbiter.status().disagreement &&
-            gps_input.last_observation() && gps_calibration.timer() &&
-            gps_calibration.timer()->observed_raw_ns != gps_cache_observed_raw_ns &&
-            gps_calibration.timer()->observed_raw_ns == gps_input.last_observation()->raw_ns &&
-            gps_calibration.timer()->fresh(cache_now, 5 * wsprrypico::time::gps::second)) {
-            using Prior = wsprrypico::standalone::NtpRetention::Record::GpsPrior;
-            gps_cache_observed_raw_ns = gps_calibration.timer()->observed_raw_ns;
-            const auto saved_rate = [](const wsprrypico::time::gps::Calibration& c) {
-                return Prior::Rate{c.oscillator_error_ppb, c.uncertainty_ppb,
-                    unsigned(c.span_ns / wsprrypico::time::gps::second)};
-            };
-            Prior prior;
-            prior.settings_fingerprint = wsprrypico::standalone::NtpRetention::gps_fingerprint(*store.config());
-            prior.boot = service.status().boot_id;
-            prior.reference_utc_ns = gps_input.last_observation()->utc_ns;
-            prior.generation = gps_calibration.timer()->generation;
-            prior.timer = saved_rate(*gps_calibration.timer());
-            if (gps_calibration.synthesizer() &&
-                gps_calibration.synthesizer()->fresh(cache_now, 5 * wsprrypico::time::gps::second))
-                prior.synthesizer = saved_rate(*gps_calibration.synthesizer());
-            (void)ntp_retention.stage_gps(prior);
-        }
-        if (!gps_clock_fault && !boot_recovery && !recovery_reset_at && !reset_coordinator.pending() && !reboot_at &&
+        if (ntp_only && !gps_clock_fault && !boot_recovery && !recovery_reset_at && !reset_coordinator.pending() && !reboot_at &&
             time_arbiter.status().source == wsprrypico::time::ActiveTimeSource::Sntp &&
             ntp_retention_topology()) {
             const auto original = network.ntp_original();
@@ -2405,7 +2378,7 @@ int main() {
                 (void)ntp_retention.stage(utc, source, std::nullopt, control.rate_uncertainty_ppb);
             }
         }
-        if (!gps_clock_fault && !boot_recovery && !recovery_reset_at && !reset_coordinator.pending() &&
+        if (ntp_only && !gps_clock_fault && !boot_recovery && !recovery_reset_at && !reset_coordinator.pending() &&
             !reset_coordinator.blocks_admission() && !reboot_at && !bootstrap.setup_pending() &&
             !bootstrap.owner_claim_pending() && scheduler.idle() &&
             wsprrypico::provisioning::idle_for_access(provisioning_activity(&service)) &&

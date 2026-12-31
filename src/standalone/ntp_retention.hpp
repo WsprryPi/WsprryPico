@@ -32,6 +32,7 @@ class NtpRetention {
         Provenance utc_source;
         std::optional<RfPrior> rf;
         std::uint32_t utc_skew_ppb = 2'000'000;
+        // Decode version 3 only. New records never contain GPS measurements.
         struct GpsPrior {
             // Historical values only: deliberately no raw timestamp, freshness,
             // lock flag, or conversion to an admitted RF Calibration.
@@ -46,7 +47,6 @@ class NtpRetention {
             std::optional<Rate> synthesizer;
             bool operator==(const GpsPrior&) const = default;
         };
-        std::optional<GpsPrior> gps;
     };
     NtpRetention(Flash& flash, std::string device, std::uint64_t topology)
         : flash_(flash), journal_(flash, 0, 256), device_(std::move(device)), topology_(topology) {}
@@ -117,8 +117,10 @@ class NtpRetention {
                     std::abs(std::int64_t(next.utc_rate_ppb)) > 100'000 ||
                     next.utc_skew_ppb > time::utc_max_rate_uncertainty_ppb)
                     return false;
-                next.gps = std::move(gps);
-                record_ = std::move(next);
+                // A mixed record can contain a genuine NTP rate. Never reuse
+                // the provisional GPS seed or carry GPS data into a later save.
+                if (next.utc_source.endpoint != 0x475053)
+                    record_ = std::move(next);
                 healthy_ = true;
                 return true;
             }
@@ -172,26 +174,6 @@ class NtpRetention {
               std::uint64_t now_ns, std::uint32_t utc_skew_ppb = 2'000'000) {
         return stage(utc_rate, source, rf, utc_skew_ppb) && flush(now_ns);
     }
-    bool stage_gps(const Record::GpsPrior& gps) {
-        if (!healthy_ || !valid(gps))
-            return false;
-        auto next = pending_ ? *pending_ : record_.value_or(Record{});
-        if (!pending_ && !record_) {
-            // Reciprocal of measured oscillator speed; broad provisional UTC
-            // seed only. Loading it cannot establish an epoch or RF correction.
-            const auto error = std::int64_t(gps.timer.error_ppb);
-            next.utc_rate_ppb = std::int32_t(-error * 1'000'000'000LL / (1'000'000'000LL + error));
-            if (std::abs(std::int64_t(next.utc_rate_ppb)) > 100'000)
-                return false;
-            next.utc_source = {gps.boot, 0x475053, gps.settings_fingerprint, gps.generation,
-                               gps.reference_utc_ns};
-            next.utc_skew_ppb = 2'000'000;
-        }
-        next.gps = gps;
-        next.rf.reset();
-        pending_ = std::move(next);
-        return true;
-    }
     // Only the production idle/unowned/normal-operation boundary calls flush.
     bool flush(std::uint64_t now_ns) {
         if (!healthy_ || !pending_)
@@ -199,20 +181,7 @@ class NtpRetention {
         const auto utc_rate = pending_->utc_rate_ppb;
         const auto& source = pending_->utc_source;
         const auto& rf = pending_->rf;
-        const auto& gps = pending_->gps;
-        const bool gps_changed =
-            gps &&
-            (!record_ || !record_->gps ||
-             gps->settings_fingerprint != record_->gps->settings_fingerprint ||
-             std::abs(std::int64_t(gps->timer.error_ppb) - record_->gps->timer.error_ppb) >= 100 ||
-             gps->timer.uncertainty_ppb < record_->gps->timer.uncertainty_ppb / 2 ||
-             bool(gps->synthesizer) != bool(record_->gps->synthesizer) ||
-             (gps->synthesizer && record_->gps->synthesizer &&
-              (std::abs(std::int64_t(gps->synthesizer->error_ppb) -
-                        record_->gps->synthesizer->error_ppb) >= 100 ||
-               gps->synthesizer->uncertainty_ppb <
-                   record_->gps->synthesizer->uncertainty_ppb / 2)));
-        const bool changed = gps_changed || !record_ ||
+        const bool changed = !record_ ||
                              std::abs(std::int64_t(utc_rate) - record_->utc_rate_ppb) >= 100 ||
                              (pending_->utc_skew_ppb < record_->utc_skew_ppb / 2) ||
                              (rf && (!record_->rf || std::abs(std::int64_t(rf->utc_rate_ppb) -
@@ -238,35 +207,19 @@ class NtpRetention {
             put(p.reference_utc_ns, 8);
         };
         put(0x50544e57, 4);
-        put(gps ? 3 : 2, 2); // Independent cache version; old UTC seeds remain readable.
+        put(2, 2); // Independent cache version; old UTC seeds remain readable.
         data += device_;
         put(topology_, 8);
         put(std::uint32_t(utc_rate), 4);
         put(pending_->utc_skew_ppb, 4);
         provenance(source);
-        if (gps) {
-            put(gps->synthesizer ? 3 : 1, 1);
-            put(gps->settings_fingerprint, 8);
-            data += gps->boot;
-            put(gps->reference_utc_ns, 8);
-            put(gps->generation, 8);
-            const auto rate = [&](const Record::GpsPrior::Rate& r) {
-                put(std::uint32_t(r.error_ppb), 4);
-                put(r.uncertainty_ppb, 4);
-                put(r.span_s, 1);
-            };
-            rate(gps->timer);
-            rate(gps->synthesizer.value_or(Record::GpsPrior::Rate{}));
-            put(0, 3);
-        } else {
-            put(rf.has_value(), 1);
-            const auto prior = rf.value_or(RfPrior{0, 0, 0, 0, {std::string(32, '0'), 0, 0, 0, 0}});
-            put(std::uint32_t(prior.utc_rate_ppb), 4);
-            put(prior.uncertainty_ppb, 4);
-            put(prior.samples, 1);
-            put(prior.span_ns, 8);
-            provenance(prior.source);
-        }
+        put(rf.has_value(), 1);
+        const auto prior = rf.value_or(RfPrior{0, 0, 0, 0, {std::string(32, '0'), 0, 0, 0, 0}});
+        put(std::uint32_t(prior.utc_rate_ppb), 4);
+        put(prior.uncertainty_ppb, 4);
+        put(prior.samples, 1);
+        put(prior.span_ns, 8);
+        provenance(prior.source);
         if (data.size() != 192 || !journal_.append(data)) {
             healthy_ = false;
             return false;
@@ -328,19 +281,6 @@ class NtpRetention {
         return gps.settings_fingerprint && gps.generation &&
                valid(Provenance{gps.boot, 0x475053, 1, gps.generation, gps.reference_utc_ns}) &&
                rate(gps.timer) && (!gps.synthesizer || rate(*gps.synthesizer));
-    }
-    static std::uint64_t gps_fingerprint(const Config& config) {
-        if (!config.gps)
-            return 0;
-        const auto text = hardware::serialize_gps(*config.gps) +
-                          hardware::serialize_plan(config.pins) +
-                          (config.si5351 ? hardware::serialize_si5351(*config.si5351) : "null");
-        std::uint64_t hash = 14695981039346656037ULL;
-        for (const auto c : text) {
-            hash ^= std::uint8_t(c);
-            hash *= 1099511628211ULL;
-        }
-        return hash ? hash : 1;
     }
 
   private:
