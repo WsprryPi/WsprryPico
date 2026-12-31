@@ -182,6 +182,8 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
 endif()
 
 if(WSPRRY_PICO_BUILD_FIRMWARE)
+    set_source_files_properties(src/rf/reference_counter.cpp PROPERTIES
+        COMPILE_DEFINITIONS WSPRRY_PICO_REFERENCE_IN_RAM)
     target_compile_options(microchrony PRIVATE -fstack-usage -fno-exceptions -fno-rtti
                            -ffunction-sections -fdata-sections)
     target_compile_options(wsprrypico_core PRIVATE

@@ -74,6 +74,7 @@ void WorkerEngine::step() {
     switch (op_) {
     case Op::Observe:
     case Op::Inspect:
+    case Op::Observations:
     case Op::Metrics:
         break;
     case Op::Prepare:
@@ -122,7 +123,8 @@ void WorkerEngine::step() {
     synthesis_reply_ = engine_.synthesis_observation();
     diagnostic_ = safety_inhibited() ? "gp14_safety_inhibit" : engine_.diagnostic();
     ++worker_metrics_.commands;
-    if (op_ == Op::Metrics && observer_)
+    const bool snapshot = op_ == Op::Observations || op_ == Op::Metrics;
+    if (snapshot && observer_)
         observer_(worker_metrics_, observer_context_);
     // Stack scans and driver snapshots are diagnostic work, not ordinary RPC work.
     // Execute only on an explicit metrics request, retaining single-core ownership.
@@ -132,7 +134,7 @@ void WorkerEngine::step() {
         worker_metrics_.max_probe_ns = std::max(worker_metrics_.max_probe_ns, now_() - before);
         ++worker_metrics_.probes;
     }
-    if (op_ == Op::Metrics)
+    if (snapshot)
         reply_metrics_ = worker_metrics_;
     phase_.store(2, std::memory_order_release);
 }
@@ -176,6 +178,10 @@ bool WorkerEngine::execution_started() const {
 bool WorkerEngine::output_active() const {
     call(selector_ ? Op::Observe : Op::Inspect);
     return report_.output_active;
+}
+WorkerEngine::Metrics WorkerEngine::observations() {
+    call(Op::Observations);
+    return reply_metrics_;
 }
 WorkerEngine::Metrics WorkerEngine::metrics() {
     call(Op::Metrics);

@@ -26,6 +26,9 @@ bool ReferenceCounter::begin(CounterSample sample, std::uint64_t maximum_rate,
     active_ = true;
     return true;
 }
+#ifdef WSPRRY_PICO_REFERENCE_IN_RAM
+[[gnu::section(".time_critical.reference_sample")]]
+#endif
 bool ReferenceCounter::sample(CounterSample value, std::uint64_t generation) {
     if (!active_)
         return false;
@@ -51,6 +54,9 @@ bool ReferenceCounter::sample(CounterSample value, std::uint64_t generation) {
     previous_ = value;
     return true;
 }
+#ifdef WSPRRY_PICO_REFERENCE_IN_RAM
+[[gnu::section(".time_critical.reference_finish")]]
+#endif
 ReferenceWindow ReferenceCounter::finish() const {
     if (!active_ || previous_.before_ns <= first_.after_ns)
         return {};

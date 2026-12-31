@@ -350,6 +350,9 @@ int main(int argc, char** argv) {
     inspection_after_completion_race(true);
     std::atomic<bool> stop{false};
     std::atomic<unsigned> probes{0};
+    proxy.set_observer(
+        [](rf::WorkerEngine::Metrics& metrics, void*) { metrics.reference_error = "fresh"; },
+        nullptr);
     proxy.set_probe(
         [](rf::WorkerEngine::Metrics& metrics, void* context) {
             ++*static_cast<std::atomic<unsigned>*>(context);
@@ -387,6 +390,8 @@ int main(int argc, char** argv) {
     // not invoke the expensive target probe. Explicit snapshots remain coherent.
     CHECK(!proxy.output_active());
     CHECK(probes == 0);
+    const auto live = proxy.observations();
+    CHECK(live.reference_error == "fresh" && live.probes == 0 && probes == 0);
     const auto first = proxy.metrics();
     CHECK(first.commands >= 1000 && first.probes == 1 && first.stack_used_bytes == 1234);
     CHECK(probes == 1);

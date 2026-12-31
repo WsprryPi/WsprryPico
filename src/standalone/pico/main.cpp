@@ -528,7 +528,12 @@ int main() {
     static wsprrypico::execution::JobService service(clock, policy_engine, identities, config);
     if (usb_update_boot)
         service.hold_update_verification();
-    if (!amplifier_boot_safe || !filters_boot_safe)
+    bool clock_boot_safe = true;
+#ifdef WSPRRY_PICO_STANDALONE_RF
+    clock_boot_safe = boot_pins.engine != wsprrypico::hardware::PinPlan::Engine::I2c ||
+                      wsprrypico::rf::clock_boot_result().verified;
+#endif
+    if (!amplifier_boot_safe || !filters_boot_safe || !clock_boot_safe)
         (void)service.local_inhibit_output();
     static wsprrypico::standalone::Scheduler scheduler(store, service);
     bool runtime_fault_stopped = false;
@@ -802,7 +807,7 @@ int main() {
     browser_api.si5351_observer(
         [](void* context) {
             auto& runtime = *static_cast<SiRuntimeContext*>(context);
-            const auto value = runtime.engine->metrics();
+            const auto value = runtime.engine->observations();
             const auto now = time_us_64() * 1000ULL;
             return value.si5351 ? wsprrypico::rf::si5351::observation_json(
                                       *value.si5351, value.reference, value.reference_error, now,
@@ -2260,7 +2265,7 @@ int main() {
 #ifdef WSPRRY_PICO_STANDALONE_RF
         if (boot_pins.engine == wsprrypico::hardware::PinPlan::Engine::I2c &&
             time_us_64() - last_reference_copy_us >= 1'000'000) {
-            const auto value = engine.metrics();
+            const auto value = engine.observations();
             last_reference_copy_us = time_us_64();
             const auto raw_ns = last_reference_copy_us * 1000ULL;
             // Only an explicit accepted policy/allocation replacement removes

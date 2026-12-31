@@ -14,6 +14,7 @@ class PicoExecutionPlatform final : public ExecutionPlatform {
     PicoExecutionPlatform(const hardware::PinPlan&, const hardware::Si5351Settings&,
                           const hardware::FilterSettings&, PicoBus&, Device&,
                           bool pps_calibration = false);
+    bool initialize_gate();
     bool initialize() override;
     std::uint64_t now_ns() const override;
     bool set_gate(bool active) override;
@@ -23,6 +24,12 @@ class PicoExecutionPlatform final : public ExecutionPlatform {
     bool pause_reference(std::uint64_t deadline_ns) override;
     void service_reference(bool permitted) override;
     void inhibit_reference() override;
+    // Worker only. A rejected poll stops capture and latches its error for
+    // the next monitor pass. Never start a window or touch I2C here.
+    void poll_active_counter() {
+        if (monitor_.measuring())
+            capture_.poll(monitor_.generation());
+    }
     std::optional<ReferenceMeasurement> reference() const {
         return monitor_.current();
     }

@@ -6,6 +6,9 @@
 #include "hardware/pwm.h"
 #include "hardware/structs/io_bank0.h"
 #include "pico/time.h"
+#if PICO_ON_DEVICE
+#include "hardware/timer.h"
+#endif
 
 namespace wsprrypico::rf {
 unsigned PicoReferenceCapture::claimed_slices_ = 0;
@@ -44,12 +47,32 @@ bool PicoReferenceCapture::open(const hardware::PinPlan& plan,
     reference_hz_ = clock_get_hz(clk_ref);
     return true;
 }
+namespace {
+// Keep the entire PWM read bracket in SRAM, including the two timer reads.
+// Retry a low-word rollover just as in the PPS capture path.
+[[gnu::always_inline]] inline std::uint64_t counter_us() {
+#if PICO_ON_DEVICE
+    const auto* timer = PICO_DEFAULT_TIMER_INSTANCE();
+    for (;;) {
+        const auto hi = timer->timerawh;
+        const auto lo = timer->timerawl;
+        if (hi == timer->timerawh)
+            return (std::uint64_t{hi} << 32) | lo;
+    }
+#else
+    return time_us_64();
+#endif
+}
+} // namespace
+#if PICO_ON_DEVICE
+[[gnu::noinline, gnu::noclone, gnu::section(".time_critical.reference_snapshot")]]
+#endif
 CounterSample PicoReferenceCapture::snapshot() const {
-    const auto before = time_us_64() * 1000ULL;
+    const auto before = counter_us() * 1000ULL;
     const auto value = pwm_get_counter(*slice_);
-    // time_us_64 floors its result. Round the upper bracket outward so the
+    // The timer floors its result. Round the upper bracket outward so the
     // peripheral read cannot lie after a falsely exact microsecond endpoint.
-    const auto after = (time_us_64() + 1) * 1000ULL;
+    const auto after = (counter_us() + 1) * 1000ULL;
     return {value, before, after};
 }
 bool PicoReferenceCapture::begin(std::uint64_t generation) {
@@ -75,6 +98,9 @@ bool PicoReferenceCapture::begin(std::uint64_t generation) {
         publish();
     return running_;
 }
+#if PICO_ON_DEVICE
+[[gnu::noinline, gnu::noclone, gnu::section(".time_critical.reference_poll")]]
+#endif
 bool PicoReferenceCapture::poll(std::uint64_t generation) {
     if (!slice_ || !running_)
         return false;
@@ -134,6 +160,9 @@ void PicoReferenceCapture::unpublish() {
     publication_[0].store(0, std::memory_order_relaxed);
     publication_sequence_.fetch_add(1, std::memory_order_release);
 }
+#if PICO_ON_DEVICE
+[[gnu::noinline, gnu::noclone, gnu::section(".time_critical.reference_publish")]]
+#endif
 void PicoReferenceCapture::publish() {
     const auto window = counter_.finish();
     if (!window.coherent || (last_publication_ns_ &&
@@ -161,9 +190,9 @@ time::gps::CycleSnapshot PicoReferenceCapture::pps_snapshot() const {
     for (unsigned i = 0; i < values.size(); ++i)
         values[i] = publication_[2 + 2 * i].load(std::memory_order_relaxed) |
                     (std::uint64_t(publication_[3 + 2 * i].load(std::memory_order_relaxed)) << 32);
-    const auto before = time_us_64() * 1000ULL;
+    const auto before = counter_us() * 1000ULL;
     const auto counter = pwm_get_counter(slice - 1);
-    const auto after = (time_us_64() + 1) * 1000ULL;
+    const auto after = (counter_us() + 1) * 1000ULL;
     // Keep all payload/peripheral reads before the second sequence read on
     // weakly ordered cores; atomic words alone do not make a coherent view.
     std::atomic_thread_fence(std::memory_order_acquire);

@@ -4,6 +4,7 @@
 #include "rf/amplifier_enable.hpp"
 #include "rf/indicator_gate.hpp"
 #include "rf/worker.hpp"
+#include "rf/si5351_boot.hpp"
 #include "time/gps_calibration.hpp"
 namespace wsprrypico::rf {
 class FilterSelector;
@@ -13,6 +14,7 @@ WorkerEngine& start_worker(time::UtcDiscipline& clock, const hardware::PinPlan& 
                            AmplifierEnable* amplifier = nullptr, FilterSelector* filters = nullptr,
                            const std::optional<hardware::Si5351Settings>& si5351 = {},
                            bool gps_pps_calibration = false);
+const si5351::BootResult& clock_boot_result();
 int gpio_drive_observation();
 time::gps::CycleSnapshot reference_count_at_pps();
 } // namespace wsprrypico::rf

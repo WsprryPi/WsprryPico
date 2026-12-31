@@ -28,7 +28,7 @@ std::uint64_t PicoExecutionPlatform::raw_now(void*) {
 std::uint64_t PicoExecutionPlatform::now_ns() const {
     return raw_now(nullptr);
 }
-bool PicoExecutionPlatform::initialize() {
+bool PicoExecutionPlatform::initialize_gate() {
     if (!hardware::validate_si5351(pins_, settings_, 0, filters_).valid() ||
         (instance_ && instance_ != this))
         return false;
@@ -44,6 +44,11 @@ bool PicoExecutionPlatform::initialize() {
         gate_initialized_ = true;
         gate_unknown_.store(false, std::memory_order_release);
     }
+    return true;
+}
+bool PicoExecutionPlatform::initialize() {
+    if (!initialize_gate())
+        return false;
     if (!bus_.is_open() && !bus_.open(pins_, settings_, filters_))
         return false;
     if (settings_.loopback_input && !capture_opened_) {

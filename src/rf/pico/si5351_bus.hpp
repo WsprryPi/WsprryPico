@@ -13,6 +13,8 @@ class PicoBus final : public Bus {
     PicoBus& operator=(const PicoBus&) = delete;
     bool open(const hardware::PinPlan&, const hardware::Si5351Settings&,
               const hardware::FilterSettings& filters = {});
+    // Only before the selector attaches. No runtime fault recovery here.
+    bool attach_at_boot(unsigned pair, unsigned address, std::uint64_t until);
     bool read(std::uint8_t, std::span<std::uint8_t>, std::uint64_t) override;
     bool write(std::uint8_t, std::span<const std::uint8_t>, std::uint64_t) override;
     void set_quiescing(bool value) override { quiescing_ = value; }

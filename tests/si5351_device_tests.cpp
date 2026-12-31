@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "rf/si5351_device.hpp"
+#include "rf/si5351_boot.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -40,8 +41,70 @@ struct MemoryBus : Bus {
         return true;
     }
 };
+
+struct StartupBus : MemoryBus {
+    std::uint64_t now = 0;
+    unsigned probes = 0, missing = 0, busy = 0;
+    bool mismatch = false;
+    bool read(std::uint8_t reg, std::span<std::uint8_t> bytes, std::uint64_t until) override {
+        if (reg == 0) {
+            assert(until > now && until - now <= 5'000'000 && writes == 0);
+            if (++probes <= missing)
+                return false;
+            bytes[0] = probes <= missing + busy ? 0x80 : 0x60; // PLLs need not be locked.
+            expected_deadline = now + 10'000'000;
+            return true;
+        }
+        if (!MemoryBus::read(reg, bytes, until))
+            return false;
+        if (mismatch && reg == 3)
+            bytes[0] ^= 1;
+        return true;
+    }
+    BootResult boot(unsigned failed_opens = 0) {
+        Device device(*this);
+        return prepare_boot(*this, device,
+                            [&](std::uint64_t until) {
+                                assert(until > now);
+                                if (!failed_opens) return true;
+                                --failed_opens;
+                                return false;
+                            },
+                            [&] { return now; },
+                            [&](std::uint64_t next) {
+                                assert(next > now && next < 1'000'000'000ULL);
+                                now = next;
+                            });
+    }
+};
+void cold_start() {
+    StartupBus ready;
+    assert(ready.boot().verified && ready.now == 0);
+    StartupBus delayed;
+    delayed.missing = 8;
+    delayed.busy = 12;
+    const auto result = delayed.boot(2);
+    assert(result.verified && result.unavailable == 10 && result.initializing == 12);
+    assert(delayed.now == 220'000'000 && delayed.registers[3] == 0xff);
+    for (unsigned i = 16; i < 24; ++i) assert(delayed.registers[i] == 0x80);
+    for (bool absent : {false, true}) {
+        StartupBus stuck;
+        if (absent) stuck.missing = 1000;
+        else stuck.busy = 1000;
+        assert(!stuck.boot().verified && stuck.probes == 100 && !stuck.writes);
+    }
+    for (unsigned fail = 1; fail <= 4; ++fail) {
+        StartupBus broken;
+        broken.fail_at = fail;
+        assert(!broken.boot().verified && broken.probes == 1 && broken.writes == 2);
+    }
+    StartupBus mismatch;
+    mismatch.mismatch = true;
+    assert(!mismatch.boot().verified && mismatch.probes == 1 && mismatch.writes == 2);
+}
 } // namespace
 int main() {
+    cold_start();
     // Keep the module powered while constructing a fresh driver at each Pico boot.
     MemoryBus persistent;
     for (auto hz : {25'000'000u, 27'000'000u}) {

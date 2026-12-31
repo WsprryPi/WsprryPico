@@ -77,9 +77,13 @@ void run() {
 namespace {
 PicoPioDma* drive_hardware = nullptr;
 PioDmaSink* direct_sink = nullptr;
+si5351::BootResult clock_boot;
 si5351::Engine* si_engine = nullptr;
 si5351::PicoExecutionPlatform* si_platform = nullptr;
 } // namespace
+const si5351::BootResult& clock_boot_result() {
+    return clock_boot;
+}
 int gpio_drive_observation() {
     return drive_hardware ? drive_hardware->drive_observation() : -1;
 }
@@ -124,23 +128,27 @@ WorkerEngine& start_worker(time::UtcDiscipline& clock, const hardware::PinPlan& 
             failure();
         static si5351::PicoBus bus;
         static si5351::Device device(bus);
-        if (selector_boot) {
-            // Quiesce and read back the RF device even on a split selector bus.
-            // The worker later claims the alarm, capture, and execution platform.
-            const bool rf_off = bus.open(pins, *settings, filters->settings()) &&
-                                device.quiesce(I2cController::deadline(now(), 10'000'000)) &&
-                                device.transmit_state() == si5351::ClockOutputState::RegisterDisabled;
-            initialize_selector(rf_off);
-        }
         static si5351::PicoExecutionPlatform platform(
             pins, *settings, filters ? filters->settings() : hardware::FilterSettings{}, bus,
             device, gps_pps_calibration);
+        if (storage_healthy && platform.initialize_gate()) {
+            clock_boot = si5351::prepare_boot(
+                bus, device,
+                [&](std::uint64_t until) {
+                    return bus.attach_at_boot(*pins.i2c_pair, settings->address, until);
+                },
+                now, [](std::uint64_t next) { busy_wait_until(from_us_since_boot(next / 1000)); });
+        }
+        if (selector_boot)
+            initialize_selector(clock_boot.verified);
         static si5351::Engine engine(
             settings->synthesis, device, platform, WSPRRY_PICO_SI5351_ENGINEERING, &indicator,
             amplifier, filters,
             hardware::si5351_ordinary_supported(pins, *settings, clock_get_hz(clk_sys),
                                                 filters ? filters->settings()
                                                         : hardware::FilterSettings{}));
+        if (!clock_boot.verified)
+            engine.inhibit_output();
         si_engine = &engine;
         si_platform = &platform;
         selected = &engine;
@@ -230,8 +238,17 @@ WorkerEngine& start_worker(time::UtcDiscipline& clock, const hardware::PinPlan& 
                 result.refill = driver.refill;
             }
             std::size_t free = 0;
-            while (free < std::size(worker_stack) && worker_stack[free] == 0xa59c37e1U)
-                ++free;
+            // Keep the 16-bit counter serviced even during explicit diagnostics.
+            // Check every sentinel and retain the independent hardware guard.
+            while (free < std::size(worker_stack)) {
+                if (si_platform)
+                    si_platform->poll_active_counter();
+                const auto end = std::min(free + 256, std::size(worker_stack));
+                while (free < end && worker_stack[free] == 0xa59c37e1U)
+                    ++free;
+                if (free != end)
+                    break;
+            }
             result.stack_used_bytes = sizeof(worker_stack) - free * sizeof(worker_stack[0]);
             const auto guard = wsprry_stack_guard_snapshot();
             result.stack_guard_bottom = guard.bottom;

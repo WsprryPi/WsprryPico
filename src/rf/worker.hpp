@@ -96,6 +96,8 @@ class WorkerEngine final : public execution::RfEngine {
         std::uint32_t stack_fault_status = 0;
         bool stack_guard_valid = false;
     };
+    // Refresh live observations without running the diagnostic probe.
+    Metrics observations();
     Metrics metrics();
     // Core 0 requests; callbacks execute only on the RF owner. A successful
     // suspend must be paired with resume after the SDK's flash safe zone exits.
@@ -136,7 +138,7 @@ class WorkerEngine final : public execution::RfEngine {
     }
 
   private:
-    enum class Op { Observe, Inspect, Metrics, Prepare, Schedule, Disable, Correct, Suspend, Resume };
+    enum class Op { Observe, Inspect, Observations, Metrics, Prepare, Schedule, Disable, Correct, Suspend, Resume };
     void call(Op) const;
     void check_safety();
     execution::RfEngine& engine_;
