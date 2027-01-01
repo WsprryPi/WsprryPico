@@ -35,7 +35,7 @@ const server=http.createServer(async(req,res)=>{
     }
     let name=req.url.split('?')[0].slice(1);
     if(['','station','wifi-host'].includes(name)) {
-      let html=fs.readFileSync(path.join(root,'src/network/web/index.html'),'utf8').replace('@WSPRRY_PICO_FIRMWARE_VERSION@','test-firmware');
+      let html=fs.readFileSync(path.join(root,'src/network/web/index.html'),'utf8').replace('@WSPRRY_PICO_FIRMWARE_VERSION@','test-firmware').replace('@WSPRRY_PICO_BUILD_SOURCE@','Tag v1.2.3 · Commit abcdef123456');
       // The production entry embeds this bundle and supplies the actual carrier context.
       const bundle=fs.readFileSync(path.join(root,'src/network/bootstrap_web/radio-bundle.js'),'utf8');
       html=html.replace('<script src="/config-validation.js"',()=>`<script>${bundle}</script><script>const factory=globalThis.WsprryPicoConsumerRadio;globalThis.WsprryPicoConsumerRadio=Object.freeze({createClient:()=>factory.createClient(undefined,()=>Date.now(),{authority:'192.168.1.53',interface:'station'})});</script><script src="/config-validation.js"`);
@@ -222,7 +222,7 @@ try {
   await key('Escape');assert.equal(await evaluate('document.activeElement.id'),'access-toggle');
   assert.equal(await evaluate('document.getElementById("access-toggle").getAttribute("data-access")'),'locked');
   assert.equal(await evaluate('getComputedStyle(document.getElementById("access-toggle")).borderTopColor'),'rgb(177, 61, 50)');
-  assert.equal(await evaluate('document.getElementById("firmware-version").textContent'),'test-firmware');
+  assert.equal(await evaluate('document.querySelector("footer").textContent'),'WsprryPico · Pico 2 W · Firmware test-firmware · Tag v1.2.3 · Commit abcdef123456');
   assert.equal(await evaluate('!window.dispatchEvent(new Event("beforeunload",{cancelable:true}))'),false,'fresh locked page has no unsaved warning');
   await checkStatusGrid();
   await capture('locked');

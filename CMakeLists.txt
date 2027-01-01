@@ -85,10 +85,16 @@ execute_process(COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_
     COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/generate_control_contract.py --check
     COMMAND_ERROR_IS_FATAL ANY)
-execute_process(COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/generate_web_assets.py
+set(web_asset_command "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/generate_web_assets.py"
     ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/generated/web_assets.cpp
-    "${WSPRRY_PICO_FIRMWARE_VERSION}" "${WSPRRY_PICO_DOCUMENTATION_SELECTED}"
-    COMMAND_ERROR_IS_FATAL ANY)
+    "${WSPRRY_PICO_FIRMWARE_VERSION}" "${WSPRRY_PICO_DOCUMENTATION_SELECTED}")
+execute_process(COMMAND ${web_asset_command} COMMAND_ERROR_IS_FATAL ANY)
+# A commit or tag can change without touching any configured input. The generator
+# writes only changed content, so unchanged builds do not recompile the assets.
+add_custom_target(refresh_web_assets
+    COMMAND ${web_asset_command}
+    BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/generated/web_assets.cpp"
+    VERBATIM)
 
 add_library(wsprrypico_core
     src/logging/logger.cpp
@@ -180,6 +186,7 @@ add_library(wsprrypico_core
     src/rf/arm_admission.cpp
     src/runtime/sha256.cpp
 )
+add_dependencies(wsprrypico_core refresh_web_assets)
 target_include_directories(wsprrypico_core PUBLIC src)
 target_compile_features(wsprrypico_core PUBLIC cxx_std_20)
 target_link_libraries(wsprrypico_core PUBLIC microchrony)

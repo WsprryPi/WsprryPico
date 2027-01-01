@@ -7,6 +7,7 @@ import html as html_escape
 import json
 import pathlib
 import re
+import subprocess
 import sys
 
 root, output = map(pathlib.Path, sys.argv[1:3])
@@ -42,8 +43,42 @@ HELP_BASE = f'https://wsprrypico.readthedocs.io/en/{help_version}/'
 def document_text(path):
     return path.read_text().replace('@WSPRRY_PICO_HELP_BASE@', HELP_BASE)
 
+def footer_source():
+    # Never borrow the identity of an enclosing checkout for an exported tree.
+    if not (root / '.git').exists():
+        return 'Commit unknown'
+
+    def git(*args):
+        return subprocess.run(['git', '-C', str(root), *args], capture_output=True,
+                              text=True, errors='replace')
+
+    try:
+        revision = git('rev-parse', '--short=12', 'HEAD')
+        if revision.returncode:
+            return 'Commit unknown'
+        commit = revision.stdout.strip()
+        # Match the firmware build revision's tracked-change policy.
+        dirty = git('diff', '--quiet', '--ignore-submodules', 'HEAD', '--').returncode
+        commit += {0: '', 1: '-dirty'}.get(dirty, '-unknown')
+        if firmware_version != '0.0.0-devel':
+            return 'Commit ' + commit
+        description = git('describe', '--tags', '--long', '--match', 'v[0-9]*', 'HEAD')
+    except OSError:
+        return 'Commit unknown'
+    source = 'Commit ' + commit
+    if not description.returncode:
+        tag, distance, _ = description.stdout.strip().rsplit('-', 2)
+        label = 'Tag' if distance == '0' else 'Base tag'
+        source = f'{label} {tag} · {source}'
+    return source
+
+
 html, css = [document_text(web / name) for name in ('index.html', 'style.css')]
-html = html.replace('@WSPRRY_PICO_FIRMWARE_VERSION@', html_escape.escape(firmware_version))
+html = html.replace('@WSPRRY_PICO_BUILD_SOURCE@', html_escape.escape(footer_source()))
+# CI and release bundles name their firmware tag v<version>, even in shallow checkouts.
+display_version = ('v' + firmware_version if firmware_version != '0.0.0-devel'
+                   and firmware_version[:1].isdigit() else firmware_version)
+html = html.replace('@WSPRRY_PICO_FIRMWARE_VERSION@', html_escape.escape(display_version))
 js = (web / 'app.min.js').read_text()
 organization = (web / 'organization.min.js').read_text()
 presentation = (web / 'device-presentation.min.js').read_text()

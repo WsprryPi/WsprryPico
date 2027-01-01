@@ -1,10 +1,12 @@
 """Freshness failures prevent shipping stale generated browser scripts."""
 import pathlib
+import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -66,8 +68,31 @@ class OperatorAssets(unittest.TestCase):
         result = self.generate('0.2.0-beta.7')
         self.assertEqual(result.returncode, 0, result.stderr)
         generated = (self.root / 'assets.cpp').read_text()
-        self.assertIn('id="firmware-version">0.2.0-beta.7</span>', generated)
+        self.assertEqual(generated.count('id="firmware-version">v0.2.0-beta.7</span> · Commit unknown'), 2)
+        self.assertNotIn('Browser API v1', generated)
+        self.assertNotIn('@WSPRRY_PICO_BUILD_SOURCE@', generated)
         self.assertNotIn('@WSPRRY_PICO_FIRMWARE_VERSION@', generated)
+
+    def test_footer_tag_and_revision(self):
+        # A worktree may have a .git file. Simulate local ref changes without
+        # creating or modifying a repository.
+        (self.root / '.git').touch()
+        output = self.root / 'assets.cpp'
+        script = ROOT / 'scripts/generate_web_assets.py'
+        for distance, dirty, expected in [
+            (0, 0, 'Tag v1.0.0-rc.4 · Commit abcdef123456'),
+            (3, 1, 'Base tag v1.0.0-rc.4 · Commit abcdef123456-dirty'),
+            (None, 0, 'Commit abcdef123456'),
+        ]:
+            replies = [
+                subprocess.CompletedProcess([], 0, 'abcdef123456\n'),
+                subprocess.CompletedProcess([], dirty),
+                subprocess.CompletedProcess([], int(distance is None), f'v1.0.0-rc.4-{distance}-gabcdef1'),
+            ]
+            with mock.patch.object(sys, 'argv', [str(script), str(self.root), str(output)]), \
+                    mock.patch.object(subprocess, 'run', side_effect=replies):
+                runpy.run_path(str(script))
+            self.assertEqual(output.read_text().count('0.0.0-devel</span> · ' + expected + '</footer>'), 2)
 
     def test_firmware_version_is_html_escaped(self):
         result = self.generate('<script>alert("version")</script>')
