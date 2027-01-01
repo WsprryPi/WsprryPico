@@ -126,6 +126,10 @@ try {
       for (const control of controls)
         assert.equal(await evaluate(`document.getElementById('${control}').closest('[data-operator-section]').id`),id,control);
     }
+    assert.equal(await evaluate(`document.querySelector('#wspr-editor [name=schedules]').type`),'hidden');
+    assert.equal(await evaluate(`document.querySelector('#wspr-editor #schedule-help')`),null);
+    assert.equal(await evaluate(`document.querySelector('#wspr-editor [name=expiry]').type`),'hidden');
+    assert.equal(await evaluate(`document.querySelector('#wspr-editor [data-utc-picker], #wspr-editor #expiry-help')`),null);
     assert.equal(await evaluate(`document.querySelector('#message-section > summary span').textContent`),'CW Configuration');
     assert.equal(await evaluate(`document.getElementById('gray-line-controls').closest('[data-operator-section]').id`),'advanced-scheduling');
     await section('time-calibration');await capture('time-calibration');

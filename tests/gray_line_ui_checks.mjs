@@ -43,6 +43,9 @@ export async function checkGrayLine({evaluate,section,idle,capture}) {
   await evaluate("document.querySelector('#gray-line-controls [data-edit-basic]').click()");
   await idle();
   assert.equal(await evaluate("document.querySelector('#basic-wspr [data-solar=basic]').getClientRects().length>0"),true);
+  assert.equal(await evaluate(`document.querySelector('#wspr-editor input, #wspr-editor textarea, #wspr-editor select')===document.querySelector('[data-solar=basic]')`),true);
+  assert.equal(await evaluate(`(()=>{const basic=document.querySelector('[data-solar=basic]'),help=basic.closest('label').nextElementSibling;
+    return help.getClientRects().length>0 && basic.getAttribute('aria-describedby').split(' ').includes(help.id) && help.querySelector('code').textContent==='20m 20m 0';})()`),true,'Basic example is visible and accessible beside the input');
   await section('advanced-scheduling');
   const query=`document.querySelector('#gray-line-controls [data-solar="morning"]')`;
   const read=()=>evaluate("api('solar').then(r=>r.data)");
@@ -58,6 +61,9 @@ export async function checkGrayLine({evaluate,section,idle,capture}) {
   assert.equal(await evaluate(`${query}.matches(':disabled')`),false);
   const original=await read();
   assert.equal(original.applied.windows.morning.lower_mdeg,-6000);
+  await change('basic','20m 20m 0');
+  await waitStatus(/Draft saved/);
+  assert.equal((await read()).draft.lists.basic,'20m 20m 0');
   const list='20m, 0 14.0956MHz';
   await change('basic',list);
   await waitStatus(/Draft saved/);

@@ -86,7 +86,7 @@ Editing and saving require supported capability, a current idle observation, and
 
 ### UTC date and time
 
-Start times and schedule expiry use one UTC text field with adjacent Date and Time buttons. The field accepts an ISO date and a 24-hour time; both spaces and the ISO T separator are accepted. The UTC calendar and time selector replace the operating system's local-time popup. Opening either picker completes both components from current UTC when either is empty, while later selections preserve the other component. Complete invalid drafts remain visible for correction. Calendar navigation, Escape dismissal, and focus return stay within the existing native-button and visible-focus treatment.
+The UTC picker uses one UTC text field with adjacent Date and Time buttons. The field accepts an ISO date and a 24-hour time; both spaces and the ISO T separator are accepted. The UTC calendar and time selector replace the operating system's local-time popup. Opening either picker completes both components from current UTC when either is empty, while later selections preserve the other component. Complete invalid drafts remain visible for correction. Calendar navigation, Escape dismissal, and focus return stay within the existing native-button and visible-focus treatment.
 
 Calendar arithmetic and Today/Now actions use UTC, including near local midnight and daylight-saving changes. Observation timestamps name UTC, and past start values are rejected before job ownership is requested. The Pico remains the authority for clock readiness and final ARM admission.
 
@@ -152,7 +152,7 @@ The Transmitter status panel keeps accepted jobs separate from Next transmission
 
 Locked settings wrappers retain full-opacity disclosure headings and read-only content. Native disabled controls enforce access. Reset Pico, Stop native schedules, and the conditional Read stop status action share the transmitter action group in DOM order.
 
-Station ID groups callsign, grid locator, and reported WSPR power with their existing save and apply actions. Signal Setup contains mode selection. WSPR Configuration and CW Configuration open independently. Message type appears in the saved station draft summary, without provisional plan callouts. The schedule field uses interval/offset labels with UTC examples. Station identity bookmarks open Station ID. Raw boot-selector JSON is omitted from operator controls; restart and observed-selection status remain visible.
+Station ID groups callsign, grid locator, and reported WSPR power with their existing save and apply actions. Signal Setup contains mode selection. WSPR Configuration and CW Configuration open independently. Message type appears in the saved station draft summary, without provisional plan callouts. The WSPR form retains schedule intervals, offsets, and expiry in hidden fields. Station identity bookmarks open Station ID. Raw boot-selector JSON is omitted from operator controls; restart and observed-selection status remain visible.
 
 ## Submission feedback
 
