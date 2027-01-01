@@ -152,7 +152,7 @@ The Transmitter status panel keeps accepted jobs separate from Next transmission
 
 Locked settings wrappers retain full-opacity disclosure headings and read-only content. Native disabled controls enforce access. Reset Pico, Stop native schedules, and the conditional Read stop status action share the transmitter action group in DOM order.
 
-Station ID groups callsign, grid locator, and reported WSPR power with their existing save and apply actions. Signal Setup contains mode selection and WSPR configuration. Message type appears in the saved station draft summary, without provisional plan callouts. The schedule field uses interval/offset labels with UTC examples. Station identity bookmarks open Station ID. Raw boot-selector JSON is omitted from operator controls; restart and observed-selection status remain visible.
+Station ID groups callsign, grid locator, and reported WSPR power with their existing save and apply actions. Signal Setup contains mode selection. WSPR Configuration and CW Configuration open independently. Message type appears in the saved station draft summary, without provisional plan callouts. The schedule field uses interval/offset labels with UTC examples. Station identity bookmarks open Station ID. Raw boot-selector JSON is omitted from operator controls; restart and observed-selection status remain visible.
 
 ## Submission feedback
 

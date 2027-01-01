@@ -65,7 +65,7 @@ async function capture(name){
   await login();
   await until(()=>cdp.evaluate('localAuthenticated && online && !busy'),'login');
   }
-  await cdp.evaluate(`document.getElementById('station-link').click();const section=document.getElementById('radio-settings');if(!section.open)section.querySelector('summary').click();`);
+  await cdp.evaluate(`document.getElementById('station-link').click();const section=document.getElementById('wspr-editor');if(!section.open)section.querySelector('summary').click();`);
   await until(()=>cdp.evaluate(`!document.getElementById('standalone-frequency-read').disabled`),'frequency availability');
   await click('standalone-frequency-read');
   await until(()=>cdp.evaluate(`!document.getElementById('standalone-frequency').disabled`),'initial readback');

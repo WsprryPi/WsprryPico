@@ -118,14 +118,14 @@
   };
   const station = $('station-area'), wifi = $('wifi-host-area');
   const sections = new Map([
-    ['station-identity','station'],['radio-settings','station'],['message-section','station'],['advanced-scheduling','station'],['time-calibration','station'],['radio-pins','station'],
+    ['station-identity','station'],['radio-settings','station'],['wspr-editor','station'],['message-section','station'],['advanced-scheduling','station'],['time-calibration','station'],['radio-pins','station'],
     ['field-access','wifi-host'],['wifi-settings','wifi-host'],['pico-password-section','wifi-host'],['hostname-section','wifi-host'],
     ['connection-section','wifi-host'],['wifi-advanced','wifi-host'],['saved-settings','station'],['device-diagnostics','station']
   ]);
   const aliases = new Map([
     ['hostname-form','hostname-section'],['station-identity-heading','station-identity'],
     ['engineering-station-form','station-identity'],['consumer-station-form','station-identity'],
-    ['radio-settings-heading','radio-settings'],['job-heading','message-section'],
+    ['radio-settings-heading','radio-settings'],['wspr-editor-heading','wspr-editor'],['job-heading','message-section'],
     ['station-area','station-identity'],['wifi-host-area','wifi-settings']
   ]);
   const setupSection = () => (consumerAttempt?.kind || setupResultKind) === 'network' ? 'wifi-settings' : 'station-identity';

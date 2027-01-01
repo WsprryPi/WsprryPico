@@ -191,7 +191,12 @@ try {
     await until(()=>cdp.evaluate('localAuthenticated && online && !busy'),'login');
     const jumpRequests=requests.length;
     const initialHash=await cdp.evaluate('location.hash');
-    for(const id of ['station-identity','radio-settings','time-calibration','message-section']) {
+    for(const mode of ['cw','wspr']) {
+      await cdp.evaluate(`{const editor=document.getElementById('signal-editor');editor.value='${mode}';editor.dispatchEvent(new Event('change'));}`);
+      assert.deepEqual(await cdp.evaluate(`['wspr-editor','message-section'].map(id=>{const e=document.getElementById(id);return [e.open,e.querySelector('summary').getClientRects().length>0]})`),
+        [[mode==='wspr',true],[mode==='cw',true]],'mode opens its editor and keeps both headings available');
+    }
+    for(const id of ['station-identity','radio-settings','wspr-editor','time-calibration','message-section']) {
       await cdp.evaluate(`{const section=document.getElementById('${id}');section.open=false;const summary=section.querySelector('summary');summary.scrollIntoView({block:'center'});summary.focus();}`);
       await cdp.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'});
       await cdp.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});

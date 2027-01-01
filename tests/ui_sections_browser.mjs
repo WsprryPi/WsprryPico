@@ -116,10 +116,11 @@ try {
     pass('local shared favicon bytes, browser decoding and repeat delivery before login');
     await until(()=>evaluate('!!settingsLoadedBoot && !busy'),'automatic settings loaded');
     assert.equal(await evaluate('document.getElementById("radio-result-reveal").hidden'),true,'normal startup has no settings-result link');
-    assert.deepEqual(await evaluate(`[...document.querySelectorAll('#station-area [data-operator-section]')].slice(0,4).map(e=>e.id)`),['station-identity','radio-settings','message-section','advanced-scheduling'],'configuration sections follow the requested order');
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('#station-area [data-operator-section]')].slice(0,5).map(e=>e.id)`),['station-identity','radio-settings','wspr-editor','message-section','advanced-scheduling'],'configuration sections follow the requested order');
     for (const [id,title,controls] of [
       ['station-identity','Station ID',['consumer-station-form','engineering-station-form','station-save-result']],
-      ['radio-settings','Signal Setup',['signal-editor','signal-select','wspr-editor']]
+      ['radio-settings','Signal Setup',['signal-editor','signal-select']],
+      ['wspr-editor','WSPR Configuration',['standalone-frequency','basic-wspr','config','apply-progress']]
     ]) {
       assert.equal(await evaluate(`document.querySelector('#${id} > summary span').textContent`),title);
       for (const control of controls)

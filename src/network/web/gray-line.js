@@ -94,7 +94,7 @@
       for(const e of container.querySelectorAll('button'))e.classList.add('btn',e===button('save')?'btn-primary':'btn-outline-secondary');
     }
     for(const e of container.querySelectorAll('button'))e.id=id+'-'+e.dataset.action;
-    // Keep a single editor and transaction even when Basic is in Signal Setup.
+    // Keep a single editor and transaction even when Basic is in WSPR Configuration.
     const inputs=[...container.querySelectorAll('[data-solar]')];
     let basicStatus;
     if(basicHost && basicHost.ownerDocument && basic?.parentElement) {

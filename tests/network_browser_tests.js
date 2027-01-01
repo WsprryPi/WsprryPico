@@ -77,7 +77,7 @@ async function fixture(activeConnections = true, configured = true, localMode = 
     elements['udp-logging-section'].querySelector=()=>null;
     elements['udp-logging-controls'].querySelectorAll=()=>[];
     const navigationLinks=[];
-    for(const [id,area] of [['station-identity','station'],['radio-settings','station'],['radio-pins','station'],['time-calibration','station'],['advanced-scheduling','station'],['message-section','station'],['field-access','wifi-host'],['wifi-settings','wifi-host'],['pico-password-section','wifi-host'],['hostname-section','wifi-host'],['connection-section','wifi-host'],['wifi-advanced','wifi-host'],['saved-settings',null],['device-diagnostics',null]]) {
+    for(const [id,area] of [['station-identity','station'],['radio-settings','station'],['wspr-editor','station'],['radio-pins','station'],['time-calibration','station'],['advanced-scheduling','station'],['message-section','station'],['field-access','wifi-host'],['wifi-settings','wifi-host'],['pico-password-section','wifi-host'],['hostname-section','wifi-host'],['connection-section','wifi-host'],['wifi-advanced','wifi-host'],['saved-settings',null],['device-diagnostics',null]]) {
       const e=elements[id];e.tagName='DETAILS';e.open=false;e.contains=()=>false;e.querySelectorAll=()=>[];
       e.parentElement=area ? elements[area==='station'?'station-area':'wifi-host-area'] : null;
       e.querySelector=()=>({focus:()=>{elements.focused=id+'-summary';}});

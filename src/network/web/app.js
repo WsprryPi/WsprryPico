@@ -165,7 +165,7 @@ function radioSettingsError(error, editor = activeEditor) {
   // They are not save results; explicit editor actions retain recovery below.
   if (loadingSettings && ['timeout','calibration','gray-line'].includes(editor)) return;
   const [section,label] = editor==='gray-line' ? ['advanced-scheduling','Solar Scheduling'] : ['timeout','calibration'].includes(editor) ? ['time-calibration','Time and calibration'] :
-    editor==='drive' ? ['radio-pins','Radio pins'] : ['radio-settings','WSPR Configuration'];
+    editor==='drive' ? ['radio-pins','Radio pins'] : ['wspr-editor','WSPR Configuration'];
   notice(error.message+' Open '+label+' to read the result before another save. Your entry is preserved.',true);
   $('radio-result-reveal').href='/station#'+section;
   $('radio-result-reveal').textContent='Review '+label+' result';
@@ -308,9 +308,9 @@ if ($('signal-select')) $('signal-select').onclick=()=>{
 if ($('signal-editor')) $('signal-editor').onchange=()=>{
   messageSchedulingControls();
   const cw=$('signal-editor').value==='cw';
-  $('wspr-editor').hidden=cw;
+  $('wspr-editor').open=!cw;
   $('message-section').open=cw;
-  if (cw) $('message-section').scrollIntoView({block:'start'});
+  $(cw ? 'message-section' : 'wspr-editor').scrollIntoView({block:'start'});
 };
 let engineeringStationDirty = false, engineeringNetworkDirty = false;
 let writeState = 'readback', savedReadback = null, saveAttempt = null, retirementDiscovery = null;
@@ -338,7 +338,6 @@ const grayLineEditor = globalThis.WsprryGrayLine?.mount($('gray-line-controls'),
   showBasic:()=>{
     $('signal-editor').value='wspr';
     $('signal-editor').onchange();
-    $('wspr-editor').closest('details').open=true;
   },
   exchange: (method,body,match)=>api('solar',method,body,match),
   expectedTarget:()=>({device_id:localIdentity?.device_id || operationsTarget?.device_id || hostnameState?.target.device_id,boot_id:snapshot?.job.boot_id}),

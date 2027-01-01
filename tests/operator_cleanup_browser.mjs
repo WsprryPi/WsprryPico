@@ -144,7 +144,7 @@ async function capture(state) {
 
     for(const [width,height,name] of [[1280,1000,'desktop'],[390,844,'mobile']]) {
       await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<600});
-      for(const id of ['radio-settings','time-calibration']) {
+      for(const id of ['radio-settings','wspr-editor','time-calibration']) {
         await evaluate(`document.getElementById('${id}').open=true;document.getElementById('${id}').scrollIntoView()`);
         assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true);
         const clip=await evaluate(`(()=>{const r=document.getElementById('${id}').getBoundingClientRect();return {x:0,y:r.top+scrollY,width:innerWidth,height:r.height,scale:1}})()`);
@@ -319,7 +319,7 @@ try {
   assert.equal((await (await settingsClient.publicRead('filter-selector')).json()).saved.backend,'gpio');
   await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
 
-  await click('station-link');await evaluate('document.getElementById("radio-settings").open=true;document.getElementById("radio-pins").open=true');
+  await click('station-link');await evaluate('document.getElementById("wspr-editor").open=true;document.getElementById("radio-pins").open=true');
   const original=(await config()).config;
   await edit('schedules','invalid unsaved WSPR draft');await edit('rf_gp','3',true);await click('save-pins');await idle();
   assert.equal((await config()).config.pins.rf_gp,3);
