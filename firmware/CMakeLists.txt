@@ -1,3 +1,7 @@
+# Run image checks with nm and objdump from the compiler's own toolchain.
+get_filename_component(arm_bin "${CMAKE_C_COMPILER}" DIRECTORY)
+set(image_checker "${CMAKE_COMMAND}" -E env --modify "PATH=path_list_prepend:${arm_bin}" -- "${Python3_EXECUTABLE}")
+
 execute_process(
     COMMAND git -C "${CMAKE_CURRENT_LIST_DIR}/.." rev-parse --short=12 HEAD
     OUTPUT_VARIABLE WSPRRY_PICO_GIT_REVISION
@@ -160,11 +164,11 @@ set_source_files_properties(pico_adapters.cpp usb_descriptors.c ../src/usb/trans
 # whole-gesture callback and its core-1 flash reader.
 if(WSPRRY_PICO_BOOTSEL_WINDOW_DIAGNOSTIC)
     add_custom_command(TARGET WsprryPico-Inhibited POST_BUILD
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_bootsel_topology.py
+        COMMAND ${image_checker} ${CMAKE_SOURCE_DIR}/scripts/check_bootsel_topology.py
                 $<TARGET_FILE:WsprryPico-Inhibited> --expect-core1 VERBATIM)
 else()
     add_custom_command(TARGET WsprryPico-Inhibited POST_BUILD
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_bootsel_topology.py
+        COMMAND ${image_checker} ${CMAKE_SOURCE_DIR}/scripts/check_bootsel_topology.py
                 $<TARGET_FILE:WsprryPico-Inhibited> VERBATIM)
 endif()
 set_property(TARGET WsprryPico-Inhibited APPEND PROPERTY LINK_DEPENDS
@@ -242,7 +246,7 @@ if(WSPRRY_PICO_GP14_RUNTIME_BUTTON)
     endif()
     foreach(image IN LISTS wsprry_rf_images)
         add_custom_command(TARGET ${image} POST_BUILD
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_gp14_rf_image.py
+            COMMAND ${image_checker} ${CMAKE_SOURCE_DIR}/scripts/check_gp14_rf_image.py
                 $<TARGET_FILE:${image}> ${gp14_rf_check_args} VERBATIM)
         set_property(TARGET ${image} APPEND PROPERTY LINK_DEPENDS
             ${CMAKE_SOURCE_DIR}/scripts/check_gp14_rf_image.py)
@@ -290,9 +294,9 @@ if(WSPRRY_PICO_GP14_BUTTON_DIAGNOSTIC)
         "RF-inhibited GP14 input diagnostic ${WSPRRY_PICO_GIT_REVISION}")
     pico_add_extra_outputs(WsprryPico-GP14ButtonDiag)
     add_custom_command(TARGET WsprryPico-GP14ButtonDiag POST_BUILD
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_stack_guards.py
+        COMMAND ${image_checker} ${CMAKE_SOURCE_DIR}/scripts/check_stack_guards.py
                 $<TARGET_FILE:WsprryPico-GP14ButtonDiag> --physical
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_gp14_button_image.py
+        COMMAND ${image_checker} ${CMAKE_SOURCE_DIR}/scripts/check_gp14_button_image.py
                 $<TARGET_FILE:WsprryPico-GP14ButtonDiag> VERBATIM)
 endif()
 foreach(image IN LISTS wsprry_application_images)
@@ -322,21 +326,21 @@ foreach(image IN LISTS wsprry_application_images)
         set(application_engine inhibited)
     endif()
     add_custom_command(TARGET ${image} POST_BUILD
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_application_image.py
+        COMMAND ${image_checker} ${CMAKE_SOURCE_DIR}/scripts/check_application_image.py
                 $<TARGET_FILE:${image}> --expect ${application_engine}
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_standalone_image.py
+        COMMAND ${image_checker} ${CMAKE_SOURCE_DIR}/scripts/check_standalone_image.py
                 $<TARGET_FILE:${image}> VERBATIM)
     set_property(TARGET ${image} APPEND PROPERTY LINK_DEPENDS
         ${CMAKE_SOURCE_DIR}/scripts/check_application_image.py
         ${CMAKE_SOURCE_DIR}/scripts/check_standalone_image.py
         ${CMAKE_SOURCE_DIR}/scripts/check_endpoint_image.py)
     add_custom_command(TARGET ${image} POST_BUILD
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_btstack_pool_hooks.py
+        COMMAND ${image_checker} ${CMAKE_SOURCE_DIR}/scripts/check_btstack_pool_hooks.py
                 $<TARGET_FILE:${image}> VERBATIM)
     set_property(TARGET ${image} APPEND PROPERTY LINK_DEPENDS
                  ${CMAKE_SOURCE_DIR}/scripts/check_btstack_pool_hooks.py)
     add_custom_command(TARGET ${image} POST_BUILD
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_heap_hooks.py
+        COMMAND ${image_checker} ${CMAKE_SOURCE_DIR}/scripts/check_heap_hooks.py
                 $<TARGET_FILE:${image}> VERBATIM)
     set_property(TARGET ${image} APPEND PROPERTY LINK_DEPENDS
                  ${CMAKE_SOURCE_DIR}/scripts/check_heap_hooks.py)
@@ -350,7 +354,7 @@ foreach(image IN LISTS wsprry_application_images)
         list(APPEND stack_guard_arguments --usb-progress)
     endif()
     add_custom_command(TARGET ${image} POST_BUILD
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_stack_guards.py
+        COMMAND ${image_checker} ${CMAKE_SOURCE_DIR}/scripts/check_stack_guards.py
                 $<TARGET_FILE:${image}> ${stack_guard_arguments} VERBATIM)
     set_property(TARGET ${image} APPEND PROPERTY LINK_DEPENDS
                  ${CMAKE_SOURCE_DIR}/scripts/check_stack_guards.py)
@@ -365,14 +369,14 @@ else()
 endif()
 foreach(image IN LISTS wsprry_application_images)
     add_custom_command(TARGET ${image} POST_BUILD
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_pps_capture.py
+        COMMAND ${image_checker} ${CMAKE_SOURCE_DIR}/scripts/check_pps_capture.py
                 $<TARGET_FILE:${image}> VERBATIM)
     set_property(TARGET ${image} APPEND PROPERTY LINK_DEPENDS
                  ${CMAKE_SOURCE_DIR}/scripts/check_pps_capture.py)
 endforeach()
 foreach(image IN LISTS wsprry_rf_images)
     add_custom_command(TARGET ${image} POST_BUILD
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_rf_renderer.py
+        COMMAND ${image_checker} ${CMAKE_SOURCE_DIR}/scripts/check_rf_renderer.py
                 $<TARGET_FILE:${image}> --expect ${rf_renderer_placement}
         VERBATIM)
     set_property(TARGET ${image} APPEND PROPERTY LINK_DEPENDS
@@ -550,7 +554,7 @@ set_source_files_properties(../src/standalone/pico/shutdown_trace.cpp PROPERTIES
 if(WSPRRY_PICO_GP14_FLASH_PROBE)
     # Run after pico_add_extra_outputs has generated the UF2 to inspect.
     add_custom_command(TARGET WsprryPico-Inhibited POST_BUILD
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_gp14_flash_probe_image.py
+        COMMAND ${image_checker} ${CMAKE_SOURCE_DIR}/scripts/check_gp14_flash_probe_image.py
                 $<TARGET_FILE:WsprryPico-Inhibited> VERBATIM)
 endif()
 
@@ -598,9 +602,9 @@ if(WSPRRY_PICO_GP14_ROBUSTNESS)
         "RF-inhibited GP14 robustness ${WSPRRY_PICO_GIT_REVISION}")
     pico_add_extra_outputs(WsprryPico-GP14Robustness)
     add_custom_command(TARGET WsprryPico-GP14Robustness POST_BUILD
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_stack_guards.py
+        COMMAND ${image_checker} ${CMAKE_SOURCE_DIR}/scripts/check_stack_guards.py
                 $<TARGET_FILE:WsprryPico-GP14Robustness> --physical
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_gp14_robustness_image.py
+        COMMAND ${image_checker} ${CMAKE_SOURCE_DIR}/scripts/check_gp14_robustness_image.py
                 $<TARGET_FILE:WsprryPico-GP14Robustness>
         VERBATIM)
     set_property(TARGET WsprryPico-GP14Robustness APPEND PROPERTY LINK_DEPENDS

@@ -16,6 +16,12 @@ endif()
 
 if(WSPRRY_PICO_BUILD_FIRMWARE)
     set(PICO_BOARD pico2_w CACHE STRING "Pico SDK board" FORCE)
+    if(CMAKE_HOST_APPLE AND NOT PICO_TOOLCHAIN_PATH AND "$ENV{PICO_TOOLCHAIN_PATH}" STREQUAL "")
+        set(arm_root "$ENV{HOME}/.local/share/toolchains/arm-gnu-toolchain-15.3.rel1-darwin-arm64-arm-none-eabi")
+        if(EXISTS "${arm_root}/bin/arm-none-eabi-gcc")
+            set(PICO_TOOLCHAIN_PATH "${arm_root}")
+        endif()
+    endif()
     include(cmake/pico_sdk_import.cmake)
     project(WsprryPico LANGUAGES C CXX ASM)
     # SDK overlays contain diagnostic __FILE__ strings in the flashed image.
