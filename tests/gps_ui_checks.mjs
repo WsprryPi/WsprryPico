@@ -42,7 +42,8 @@ export async function checkGps({evaluate,section,click,idle,capture,telemetryFix
     assert.equal(await evaluate('document.activeElement.dataset.gps'),'enabled');
     await evaluate(`gpsSet('enabled',true);gpsSet('location','manual')`);
     assert.equal(await evaluate(`document.querySelector('[data-gps="enabled"]').checkValidity()`),true,'Changing the cause clears dependent GPS custom validity');
-    await evaluate(`document.querySelector('#gps-settings details').open=true;gpsSet('enabled',true);gpsSet('pps_gp',currentConfig.pins.rf_gp??currentConfig.pins.button_gp)`);
+    await evaluate(`gpsSet('enabled',true);gpsSet('pps_gp',currentConfig.pins.rf_gp??currentConfig.pins.button_gp);
+      document.querySelector('#gps-settings details').open=false;document.getElementById('gps-setup').open=false`);
     await click('save-pins');await idle();
     assert.equal(await evaluate('gpsWrites.length'),0,'Allocation conflict refuses before writes');
     assert.equal(await evaluate('document.activeElement.dataset.gps'),'pps_gp');

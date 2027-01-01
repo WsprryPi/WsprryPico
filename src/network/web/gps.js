@@ -113,7 +113,7 @@
     const select=(name,label,values)=>`<label><span class="field-caption">${label}</span><select data-gps="${name}">${options(values)}</select></label>`;
     const number=(name,label,min,max)=>`<label><span class="field-caption">${label}</span><input data-gps="${name}" type="number" step="1" min="${min}" max="${max}" required></label>`;
     const bool=(name,label)=>select(name,label,[['false','Disabled'],['true','Enabled']]);
-    container.innerHTML=`<h3>GPS and PPS</h3><p>Use an optional GPS receiver for offline time and location. GPS serial and PPS use separate inputs. Save RF output settings, then restart to activate changes.</p>
+    container.innerHTML=`${compact ? '' : '<h3>GPS and PPS</h3>'}<p>Use an optional GPS receiver for offline time and location. GPS serial and PPS use separate inputs. Save RF output settings, then restart to activate changes.</p>
       <div class="fields control-grid">${bool('enabled','GPS input')}${select('receiver','Receiver',[['qlg3','QRP Labs QLG3 (receive only)'],['e108','E108 / GK9501 with optional configuration output']])}
       ${select('location','Station locator',[['manual','Use saved manual locator'],['gps','Use current GPS location']])}
       ${select('daylight','Automatic beacon schedule',beaconOptions)}</div>

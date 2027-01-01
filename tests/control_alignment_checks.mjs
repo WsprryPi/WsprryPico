@@ -28,6 +28,7 @@ export async function checkControlAlignment({evaluate,send,section,output,baseli
         // The ordinary native workflow separately verifies real login and saves.
         await evaluate(`globalThis.alignmentLocked=${locked};document.getElementById('station-settings-lock').disabled=${locked};`);
         await section('radio-pins');
+        await evaluate('document.getElementById("rf-output").open=true;document.getElementById("gps-setup").open=true');
         for(const engine of ['direct','i2c']) {
           await evaluate(`{const e=document.getElementById('config').elements.rf_engine;e.value='${engine}';e.dispatchEvent(new Event('change',{bubbles:true}));document.getElementById('station-settings-lock').disabled=${locked};}`);
           await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');

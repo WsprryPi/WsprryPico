@@ -20,8 +20,10 @@
     summary.replaceChildren(group);
   }
   for (const [selector,topic,path] of [
-    ['#gps-settings h3','GPS and PPS','configure.html#gps-and-pps'],
-    ['[data-si-heading]','Si5351 I²C setup','configure.html#si5351-output-settings'],
+    ['#rf-output > summary','RF output engine','configure.html#rf-output-engine'],
+    ['#i2c-setup > summary','Si5351 I²C setup','configure.html#si5351-output-settings'],
+    ['#si5351-setup > summary','Si5351 output settings','configure.html#si5351-output-settings'],
+    ['#gps-setup > summary','GPS and PPS','configure.html#gps-and-pps'],
     ['[data-gps="daylight"]','Automatic beacon schedule','configure.html#automatic-beacon-schedule'],
     ['[data-gps="pairing_qualified"]','Validated UTC/PPS association','configure.html#validated-utc-pps-association'],
     ['[name="rf_engine"]','RF output engine','configure.html#rf-output-engine']
