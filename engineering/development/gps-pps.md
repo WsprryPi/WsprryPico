@@ -62,6 +62,8 @@ The calculation handles polar day and night directly. It uses no terrain, weathe
 
 ## Control and qualification
 
+The [GPIO and Si5351 calibration proposal](clk2-pps-calibration-plan.md) covers continuous direct GPIO measurements, five-second 10 MHz CLK2 captures between WSPR frames, shared estimate selection and separate conducted qualification for each engine. The current calibration windows remain unchanged.
+
 GET `/api/control/v1/gps` returns a target/revision-bound current Control/1 resource with saved settings, boot-active settings, restart/storage health, and nullable runtime evidence. Serial presence, PPS presence, UTC pairing, position, satellites, candidate association timestamps, rejection/drop/error counters, and separate timer/Si5351 calibration status are distinct. Runtime reads never alter admission. Precise GPS position is available through authenticated control or physical USB; the unauthenticated consumer read catalog excludes the GPS resource. The coordinated Pi and Pico validators require closed fields, exact units/types, supported current descriptors, and matching device/boot/carrier identities before writes. USB management, network authentication, and journal versions remain independent.
 
 Host tests and ordinary cross-link/resource audits are software evidence. Physical UART/PPS capture latency, receiver-to-PPS association, absolute UTC, and corrected carrier accuracy require their own recorded board/image/clock/path/reference evidence. A typical receiver specification, loopback self-consistency, a good clock fit, and a synchronized host are insufficient substitutes. An external GPSDO combined into an attenuated SDR path is a measurement reference, not a replacement firmware time input.
