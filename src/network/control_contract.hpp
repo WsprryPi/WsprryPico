@@ -2,7 +2,7 @@
 #pragma once
 #include <cstddef>
 #include <string_view>
-#define WSPRRY_PICO_CONTROL_SCHEMA_SHA256 "d257ae4ac4869168ffaef3d08a50301aab006d996048f75e3167879698fed211"
+#define WSPRRY_PICO_CONTROL_SCHEMA_SHA256 "cb83c5a7eb466923bb21aad21f9367806798f9a667fb6c4640152b37989e42e0"
 namespace wsprrypico::network {
 inline constexpr std::string_view control_contract = "Wsprry-Control/1";
 inline constexpr std::string_view control_prefix = "/api/control/v1/";
@@ -55,7 +55,7 @@ inline std::string_view control_descriptor(std::string_view name) {
     if (name == "rf_calibration") return R"CONTROL({"schema":"rf-calibration","path":"/api/control/v1/rf-calibration","method":"PUT","units":"ppm","precision":3,"minimum":"-100.000","maximum":"100.000","default_mode":"manual","activation":"next_preparation"})CONTROL";
     if (name == "logging") return R"CONTROL({"schema":"logging","path":"/api/control/v1/logging"})CONTROL";
     if (name == "ntp_observations") return R"CONTROL({"schema":"ntp-observations","path":"/api/control/v1/ntp-observations"})CONTROL";
-    if (name == "message_schedule") return R"CONTROL({"schema":"message-schedule","path":"/api/control/v1/message-schedule","pause":"/api/control/v1/message-schedule/pause","min_period_s":60,"max_period_s":86400,"max_storage_bytes":1984})CONTROL";
+    if (name == "message_schedule") return R"CONTROL({"schema":"message-schedule","path":"/api/control/v1/message-schedule","pause":"/api/control/v1/message-schedule/pause","min_repeat_minutes":1,"max_repeat_minutes":307445734,"max_storage_bytes":1984})CONTROL";
     if (name == "saved_progress") return R"CONTROL({"schema":"progress","read":"/api/control/v1/progress","save":"/api/control/v1/progress/update","apply":"/api/control/v1/progress/apply","max_bytes":2048})CONTROL";
     if (name == "operations_status") return R"CONTROL({"schema":"operations","path":"/api/control/v1/operations","utc_uncertainty_policy":"informational"})CONTROL";
     if (name == "management_carriers") return R"CONTROL({"schema":"management","path":"/api/control/v1/management"})CONTROL";
@@ -65,7 +65,7 @@ inline std::string_view control_descriptor(std::string_view name) {
     if (name == "gray_line") return R"CONTROL({"schema":"gray-line","read":"/api/control/v1/gray-line","write":"/api/control/v1/gray-line","method":"PUT","activation":"next_occurrence","recurrence_authority":"member","elevation_units":"millidegrees","minimum":-90000,"maximum":90000,"default_lower":-6000,"default_upper":6000,"lower_inclusive":true,"upper_inclusive":false,"unavailable_policy":"hold_occurrence","location_sources":["manual","gps"]})CONTROL";
     if (name == "schedule_stop") return R"CONTROL({"schema":"schedule-stop","read":"/api/control/v1/schedules/stop","path":"/api/control/v1/schedules/stop","method":"POST"})CONTROL";
     if (name == "test_tone") return R"CONTROL({"schema":"test-tone","review":"/api/control/v1/test-tone/review","start":"/api/control/v1/test-tone/start","status":"/api/control/v1/test-tone/status","stop":"/api/control/v1/test-tone/stop","review_method":"POST","start_method":"POST","status_method":"GET","stop_method":"POST","carrier_units":"Hz","carrier_reference":"absolute","duration_units":"ms","drive_activation":"restart","terminal_capacity":8,"terminal_retention_ns":"3600000000000","status_selector":"device_boot_and_exactly_one_request_or_job","start_revision":"current_admission","stop_revision":"identified_job","reauthentication":"same_authority_generation","engines":{"pio-dma-gp2":{"drive_ma":[2,4,8,12],"minimum_duration_ms":1,"verification":"sdk_pad"},"si5351":{"drive_ma":[2,4,6,8],"minimum_duration_ms":10,"verification":"register_readback"}}})CONTROL";
-    if (name == "solar") return R"CONTROL({"schema":"solar","read":"/api/control/v1/solar","write":"/api/control/v1/solar","method":"PUT","activation":"explicit_apply","entries_per_list":32,"maximum_record_bytes":2047,"rotation":"ram","dial_units":"Hz","autosave_ms":800})CONTROL";
+    if (name == "solar") return R"CONTROL({"schema":"solar","read":"/api/control/v1/solar","write":"/api/control/v1/solar","method":"PUT","activation":"explicit_apply","restore_unconfigured":true,"entries_per_list":32,"maximum_record_bytes":2047,"rotation":"ram","dial_units":"Hz","autosave_ms":800})CONTROL";
     return {};
 }
 }

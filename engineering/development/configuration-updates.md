@@ -18,11 +18,13 @@ The [control contract](../browser-api.md) and machine-readable [resource schema]
 
 ## Station authority and live application
 
-The optional Boolean capability `features.station_live_apply` is true only when an established consumer station and its Config authority service are available. Companions require that explicit capability before admitting consumer station application; Wi-Fi-only commissioning remains separate.
+The optional Boolean capability `features.station_live_apply` indicates that the consumer profile and Config service can accept a station identity. After Signal migration, a retained disabled hardware record permits the first explicit station Apply even when `applied_station` is null. Companions require the capability and a complete valid station draft for progress application. Wi-Fi-only commissioning remains separate.
+
+The first live station Apply updates only callsign, locator, and reported power. It preserves the selected CW profile, hardware settings, provisioning, and disabled transmission permission. Basic and Solar settings become available after confirmed station readback. The Signal journal owns the identity independently of the original provisioning record. If saved network fields have no matching provisioning profile, a USB station write cannot adopt those credentials. Use the explicit USB Wi-Fi resource first.
 
 An established consumer station applies saved station progress through the shared `progress/apply` station domain. Callsign, locator, and reported WSPR dBm are Config settings; their application preserves STOP, schedules, watermarks, credentials, listeners, and browser sessions. Job admission remains idle/unowned; already prepared jobs are immutable. No-op Config writes consume the current ETag without rewriting the Config journal.
 
-The existing consumer storage representation with `usb_managed=true` denotes Config-owned station settings. The name grants no physical USB authority. Existing profile-owned stations transfer on an explicit changed station Apply, not during boot or draft Save. No new storage format or flash region is used.
+Before Signal migration, the consumer storage representation with `usb_managed=true` denotes Config-owned station settings. The name grants no physical USB authority. Existing profile-owned stations transfer on an explicit changed station Apply, not during boot or draft Save. No new storage format or flash region is used.
 
 | Boundary | Authoritative station and recovery |
 | --- | --- |

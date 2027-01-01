@@ -625,7 +625,7 @@ void retention() {
         bool fail = false;
         bool program(std::size_t offset, std::span<const std::uint8_t> page) override {
             if (!fail)
-                return Flash::program(offset, page);
+                return network_test::Flash::program(offset, page);
             std::copy_n(page.begin(), 128, bytes.begin() + offset);
             return false;
         }

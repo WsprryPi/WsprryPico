@@ -24,7 +24,7 @@ struct FlashResources {
 FlashResources flash_resources();
 class PicoFlash final : public Flash {
   public:
-    enum class Region { Standalone, Progress, Ntp, UdpLogging, History };
+    enum class Region { Standalone, Progress, Ntp, UdpLogging, History, Signal };
     explicit PicoFlash(bool progress = false)
         : region_(progress ? Region::Progress : Region::Standalone) {}
     explicit PicoFlash(Region region) : region_(region) {}

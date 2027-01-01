@@ -87,14 +87,14 @@ async function main() {
   const {fixture:browser}=require('./network_browser_tests.js');
   for(const mode of ['qrss','fskcw','dfcw']) {
     const f=await browser();f.prepareMessage(mode,'CQ CQ DE AA0NT EM18 QRSS TEST 73');f.elements['message-interval'].value='60';
-    const stale=new Date(f.now-5*3600000).toISOString().slice(0,19);f.elements['message-start'].value=stale;
-    await f.elements['message-form'].onsubmit({preventDefault(){}});
-    assert.equal(f.calls.filter(c=>c.path.endsWith('jobs')).length,0,'a past UTC time never claims or loads');
-    assert.equal(f.savedMessageSchedule.first_start_utc_ns,String(BigInt(Date.parse(stale+'Z'))*1000000n),'past first starts preserve the native timing grid');
-    const future=new Date(f.now+120000).toISOString().slice(0,19);f.elements['message-start'].value=future;
-    await f.elements['message-form'].onsubmit({preventDefault(){}});
+    for (const n of [0,59,60]) {
+      f.elements['message-minute'].value=String(n);
+      f.elements['message-second'].value=String(n);
+      await f.elements['message-form'].onsubmit({preventDefault(){}});
+    }
     const schedules=f.calls.filter(c=>c.path.endsWith('message-schedule')&&c.options.method==='PUT').map(c=>JSON.parse(c.options.body));
-    assert.equal(schedules.length,2);assert.equal(schedules.at(-1).schedule.first_start_utc_ns,String(BigInt(Date.parse(future+'Z'))*1000000n));
+    assert.equal(schedules.length,2);
+    assert.deepEqual(schedules.map(x=>[x.schedule.start_minute,x.schedule.start_second]),[[0,0],[59,59]]);
     assert.equal(f.calls.filter(c=>c.path.endsWith('jobs')).length,0);
   }
 }

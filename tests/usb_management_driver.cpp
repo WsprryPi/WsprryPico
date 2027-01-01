@@ -22,10 +22,8 @@ using namespace wsprrypico;
 namespace {
 constexpr auto device = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 struct Flash : standalone::Flash {
-    std::array<std::uint8_t, 16384> data{};
-    Flash() {
-        data.fill(255);
-    }
+    std::vector<std::uint8_t> data;
+    explicit Flash(std::size_t size = 16384) : data(size, 255) {}
     bool read(std::size_t at, std::span<std::uint8_t> out) override {
         if (at > data.size() || out.size() > data.size() - at)
             return false;
@@ -142,16 +140,66 @@ struct Platform : provisioning::ConsumerClaimCommitPlatform {
     }
 };
 } // namespace
-int main() {
+int main(int argc, char** argv) {
     Flash flash, drafts;
     Media media;
     standalone::Store store{flash};
     standalone::Progress progress{drafts};
     provisioning::ProfileStore profiles{media};
     provisioning::RuntimeProfile runtime;
-    if (!store.load() || !progress.load() || !profiles.load() ||
+    Flash signal_flash(standalone::flash_layout::signal_size);
+    standalone::SignalJournal signal(signal_flash);
+    const std::string_view mode = argc == 2 ? argv[1] : "";
+    if (argc != 1) {
+        if (mode != "--legacy-readback" && mode != "--migrated-readback" && mode != "--migration-media")
+            return 2;
+        standalone::Store prior(flash);
+        auto config = standalone::factory_config();
+        config.callsign = "AA0NT";
+        config.locator = "EM18";
+        config.power_dbm = 37;
+        config.ssid = "test-network";
+        config.password = "test-password";
+        config.enabled = false;
+        config.ntp_timeout_s = 86400;
+        config.amplifier_timing = {321, 456};
+        config.pins.engine = hardware::PinPlan::Engine::I2c;
+        config.pins.rf.reset();
+        config.pins.i2c_pair = 1;
+        config.pins.amplifier = 12;
+        config.si5351.emplace();
+        config.si5351->synthesis.reference_hz = 25000000;
+        config.si5351->synthesis.reference = rf::si5351::Reference::ExternalXa;
+        config.si5351->synthesis.loopback = rf::si5351::Output::Clk2;
+        config.si5351->loopback_input = 7;
+        config.si5351->manual_correction_ppb = -1250;
+        auto& gps = config.gps.emplace();
+        gps.enabled = gps.pairing_qualified = true;
+        gps.location = hardware::GpsSettings::Location::Gps;
+        if (!prior.load() || !prior.save(config))
+            return 2;
+        const auto fields = execution::json::parse(
+            R"({"callsign":"AA0NT","wifi":{"ssid":"draft-network","password":"draft-test-password"},"ntp_ipv4":"pool.ntp.org"})");
+        if (!progress.load() || !fields || !progress.save(*fields, std::string(64, 'a')))
+            return 2;
+        if (mode == "--migration-media") {
+            std::cout.write(reinterpret_cast<const char*>(flash.data.data()), flash.data.size());
+            std::cout.write(reinterpret_cast<const char*>(drafts.data.data()), 8192);
+        }
+    }
+    if (mode != "--legacy-readback")
+        store.signal_journal(signal);
+    store.progress(progress);
+    if (!progress.load() || !store.load() || !profiles.load() ||
         !runtime.load(profiles, device, provisioning::BuildBundleState::Absent))
         return 2;
+    if (mode == "--migration-media") {
+        std::cout.write(reinterpret_cast<const char*>(drafts.data.data()), 8192);
+        for (const auto* area : {&flash, &signal_flash})
+            std::cout.write(reinterpret_cast<const char*>(area->data.data()), area->data.size());
+        return 0;
+    }
+    runtime.use_signal_station();
     time::UtcDiscipline clock(monotonic, nullptr);
     time::ControllerTimeArbiter arbiter(clock, monotonic, nullptr, device);
     standalone::DryRunEngine engine;

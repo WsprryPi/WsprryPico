@@ -67,11 +67,11 @@ provisioning::ConsumerProfile consumer(std::string_view device_id = device) {
     value.request_sha256 = std::string(64, 'a');
     return value;
 }
-struct Flash : standalone::Flash {
-    std::array<std::uint8_t, 16384> data{};
+template <std::size_t Size> struct TestFlash : standalone::Flash {
+    std::array<std::uint8_t, Size> data{};
     int erases_until_fail = -1;
     int program_budget = -1;
-    Flash() {
+    TestFlash() {
         data.fill(255);
     }
     bool read(std::size_t o, std::span<std::uint8_t> b) override {
@@ -101,6 +101,7 @@ struct Flash : standalone::Flash {
         return true;
     }
 };
+using Flash = TestFlash<16384>;
 struct Bonds : provisioning::BondStore {
     bool erase(std::uint64_t) override {
         return true;
@@ -139,6 +140,63 @@ provisioning::Activity idle(void*) {
 }
 } // namespace
 int main() {
+    {
+        Flash operational;
+        TestFlash<standalone::flash_layout::signal_size> banks;
+        standalone::SignalJournal journal(banks);
+        standalone::Store store(operational);
+        store.signal_journal(journal);
+        assert(store.load());
+        const auto identity = consumer();
+        auto config = standalone::factory_config();
+        config.callsign = identity.callsign;
+        config.locator = identity.locator;
+        config.power_dbm = identity.power_dbm;
+        config.ssid = identity.ssid;
+        config.password = identity.password;
+        assert(store.save(config));
+        standalone::MessageSchedule cw;
+        cw.message.job_id = std::string(32, '0');
+        cw.message.mode = "qrss";
+        cw.message.text = "E";
+        cw.message.mark_frequency_nhz = 10140000000000000ULL;
+        cw.message.dot_ns = cw.message.intra_gap_ns = 1000000000;
+        cw.message.dash_ns = cw.message.character_gap_ns = 3000000000ULL;
+        cw.message.word_gap_ns = 7000000000ULL;
+        assert(store.save_message_schedule(cw));
+        const auto selected = journal.selection();
+        MemoryMedia media;
+        Bonds bonds;
+        provisioning::ProfileStore profiles(media);
+        assert(profiles.load());
+        provisioning::ResetStorageTargets targets(store, operational, media, bonds, idle, nullptr);
+        targets.signal_media(banks);
+        assert(targets.preserve_operational(profiles));
+        assert(store.load() && journal.selection() == selected);
+        assert(store.config()->password.empty() && store.config()->ssid.empty());
+        assert(store.message_schedule() && store.message_schedule()->message.text == "E");
+    }
+    for (int cut = 0; cut < 16; ++cut) {
+        Flash operational;
+        TestFlash<65536> signal;
+        signal.data.fill(17);
+        MemoryMedia media;
+        Bonds bonds;
+        standalone::Store store(operational);
+        assert(store.load());
+        provisioning::ProfileStore profiles(media);
+        assert(profiles.load());
+        provisioning::ResetStorageTargets targets(store, operational, media, bonds, idle, nullptr);
+        targets.signal_media(signal);
+        assert(targets.preserve_operational(profiles));
+        assert(std::all_of(signal.data.begin(), signal.data.end(), [](auto b) { return b == 17; }));
+        signal.erases_until_fail = cut;
+        assert(!targets.erase_operational() && !targets.operational_erased());
+        signal.erases_until_fail = -1;
+        assert(targets.erase_operational() && targets.operational_erased());
+        signal.data.back() = 0;
+        assert(!targets.operational_erased());
+    }
     // Learned-cache reset is independent of runnable settings. Provisioning
     // reset preserves it; full reset verifies both sectors, including corrupt data.
     for (int cut : {-1, 0, 1}) {

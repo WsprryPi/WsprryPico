@@ -71,7 +71,7 @@ def progress_budget(disassembly):
     def resolve(fragment):
         matches = [n for n in functions if fragment in n]
         if len(matches) != 1:
-            raise ValueError('Unresolved USB progress symbol: ' + fragment)
+            raise ValueError('Unresolved progress symbol: ' + fragment)
         return matches[0]
 
     @lru_cache(None)
@@ -95,39 +95,70 @@ def progress_budget(disassembly):
                 raise ValueError('Unresolved stack operation: ' + line)
         return size
 
+    def calls(caller, callee):
+        return any(re.search(r'\b(?:bl|b(?:\.w|\.n)?)\s+[0-9a-f]+ <' +
+                             re.escape(callee) + r'>', line) for line in functions[caller])
+
     def edge(caller, callee):
-        if not any(re.search(r'\b(?:bl|b(?:\.w|\.n)?)\s+[0-9a-f]+ <' +
-                             re.escape(callee) + r'>', line) for line in functions[caller]):
-            raise ValueError('Unresolved USB progress call from ' + caller + ' to ' + callee)
+        if not calls(caller, callee):
+            raise ValueError('Unresolved progress call from ' + caller + ' to ' + callee)
 
     if 'main' not in functions:
-        raise ValueError('Unresolved USB progress entry')
+        raise ValueError('Unresolved progress entry')
     receive, dispatch, invoke, adapter, handle, current, read, candidate = map(resolve, (
         '::ManagementEndpoint::receive(', '::ManagementEndpoint::dispatch()',
         'HttpRequest const&, unsigned long long)#1}>::_M_invoke',
         'HttpRequest const&, unsigned long long)#1}::operator', '::BrowserApi::handle(',
         '::BrowserApi::handle_current(', '::BrowserApi::progress_readback(', '::Progress::candidate('))
-    # The retained incident build took the wire parser route. Require the actual
-    # call edge for that route or the replacement typed route in the candidate.
-    typed = '::valid_config_combination('
-    validator = resolve(typed if any(typed in n for n in functions) else '::parse_config(')
+    if calls(current, current):
+        raise ValueError('Recursive progress dispatch: ' + current)
+    validator = resolve('::valid_config_combination(')
+    resource = resolve('::BrowserApi::handle_resource(')
+    prepare = resolve('::BrowserApi::prepare_progress(')
+    update = resolve('::BrowserApi::save_progress(')
+    scheduler = resolve('::Scheduler::command[')
+    station = resolve('::LocalSettings::station_save[')
+    save = resolve('::Store::save_config(')
+    parse = resolve('::parse_config(')
+    publish = resolve('::Store::publish_signal(')
     gps, si, filters = map(resolve, ('::validate_gps[', '::validate_si5351(', '::validate_filters['))
     pin = 'wsprrypico::hardware::validate(wsprrypico::hardware::PinPlan const&)'
-    path = ['main', receive, dispatch, invoke, adapter, handle, current, read, candidate,
-            validator, gps, si, filters, pin]
+    usb = ['main', receive, dispatch, invoke, adapter, handle, current]
+    native = ['main', *map(resolve, (
+        '::PicoBootstrapServer::poll(', '::PicoHttpServer::poll(', '::PicoHttpServer::step(',
+        '::PicoBootstrapServer::handle_client(', '::PicoBootstrapServer::dispatch(',
+        '::ConsumerRadioApi::handle(', '::ConsumerRadioApi::exchange(')), handle, current]
     if pin not in functions:
         raise ValueError('Unresolved pin validator')
-    for caller, callee in zip(path, path[1:]):
-        if caller == dispatch:
-            if not any(re.search(r'\bblx\s+r\d+', line) for line in functions[caller]):
-                raise ValueError('Unresolved indirect USB adapter dispatch')
-        else:
-            edge(caller, callee)
+    # The HTTP step and USB endpoint each use a bound callback. Check the
+    # indirect branch and count both the caller and the target in full.
+    def verify(path):
+        for caller, callee in zip(path, path[1:]):
+            if caller in (dispatch, native[3]):
+                if not any(re.search(r'\bblx\s+r\d+', line) for line in functions[caller]):
+                    raise ValueError('Unresolved indirect dispatch: ' + caller)
+            else:
+                edge(caller, callee)
+
+    verify(usb)
+    verify(native)
+    verify([current, prepare, candidate])
+    verify([resource, update, read])
+    verify([current, resource, read, candidate, validator, gps, si, filters, pin])
+    verify([resource, station, save, parse, validator])
+    verify([resource, scheduler, save, publish, *map(resolve, (
+        '::state_record(', '::stored_config(', '::serialize_config[', '::serialize_gps['))])
+    for caller in (current, resource, prepare):
+        for callee in (handle, current, resource, prepare):
+            if caller == current and callee in (resource, prepare):
+                continue
+            if calls(caller, callee):
+                raise ValueError('Recursive progress dispatch: ' + caller)
     # Re-evaluate alternative candidate branches, including serialization, pin
     # parsing, and nested allocation validators. Optimized-away helpers have
     # their storage counted in the caller. An unexpected cycle needs review.
     @lru_cache(None)
-    def candidate_branches(caller):
+    def validation_branches(caller):
         children = set()
         for line in functions[caller]:
             call = re.search(r'\b(?:bl|b(?:\.w|\.n)?)\s+[0-9a-f]+ <(.*)>', line)
@@ -141,21 +172,34 @@ def progress_budget(disassembly):
     def deepest(caller, ancestors):
         if caller in ancestors:
             raise ValueError('Unresolved recursive candidate path: ' + caller)
-        best = max((deepest(child, ancestors | {caller}) for child in candidate_branches(caller)),
+        best = max((deepest(child, ancestors | {caller}) for child in validation_branches(caller)),
                    key=lambda result: result[0], default=(0, []))
         return frame(caller) + best[0], [caller] + best[1]
 
-    _, branch = deepest(candidate, set())
-    path = path[:path.index(candidate)] + branch
-    frames = [frame(n) for n in path]
-    # 32 KiB - 4 KiB MSPLIM reserve. Require another 4 KiB for IRQ contexts,
-    # allocator/string helpers below pin validation and unmeasured variation.
-    usable = 32768 - 4096
-    margin = usable - sum(frames)
-    if margin < 4096:
-        raise ValueError(f'USB progress stack headroom {margin} < 4096 bytes (frames {frames})')
-    return {'symbols': path, 'frames_bytes': frames, 'measured_bytes': sum(frames), 'usable_bytes': usable,
-            'remaining_bytes': margin, 'required_remaining_bytes': 4096}
+    # Draft construction returns before persistence. Store validation and
+    # journal serialization are alternatives, as are the two writers.
+    _, draft = deepest(candidate, set())
+    _, persistence = deepest(save, set())
+
+    def budget(label, path):
+        frames = [frame(n) for n in path]
+        usable = 32768 - 4096  # Exclude MSPLIM reserve, then retain IRQ/helper margin.
+        margin = usable - sum(frames)
+        if margin < 4096:
+            raise ValueError(f'{label} stack headroom {margin} < 4096 bytes (frames {frames})')
+        return {'symbols': path, 'frames_bytes': frames, 'measured_bytes': sum(frames),
+                'usable_bytes': usable, 'remaining_bytes': margin, 'required_remaining_bytes': 4096}
+
+    paths = {'read': [resource, read] + draft, 'prepare': [prepare] + draft,
+             'autosave': [resource, update, read] + draft,
+             'station': [resource, station] + persistence,
+             'scheduler': [resource, scheduler] + persistence}
+    results = {carrier + '_' + phase: budget(carrier + ' ' + phase, prefix + suffix)
+               for carrier, prefix in [('usb', usb), ('native', native)]
+               for phase, suffix in paths.items()}
+    return dict(results['usb_read'], routes={
+        key: {field: value for field, value in result.items() if field != 'symbols'}
+        for key, result in results.items()})
 
 
 def main():

@@ -83,10 +83,10 @@ inline std::string configuration_update(std::string config,
            "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"boot_id\":" +
            execution::json::quote(boot) + "},\"mode\":\"merge\",\"config\":" + config + "}";
 }
-struct Flash : standalone::Flash {
-    std::array<std::uint8_t, 16384> bytes{};
+template <std::size_t Size> struct FixtureFlash : standalone::Flash {
+    std::array<std::uint8_t, Size> bytes{};
     bool fail = false;
-    Flash() {
+    FixtureFlash() {
         bytes.fill(255);
     }
     bool read(std::size_t offset, std::span<std::uint8_t> data) override {
@@ -108,6 +108,7 @@ struct Flash : standalone::Flash {
         return true;
     }
 };
+using Flash = FixtureFlash<16384>;
 struct Clock : execution::Clock {
     const execution::Clock* selected = nullptr;
     std::uint64_t now = 1'000'000'000, utc = 1'800'000'000'000'000'000ULL, uncertainty = 1000;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 
 namespace wsprrypico::standalone::flash_layout {
@@ -25,7 +26,22 @@ inline constexpr std::size_t udp_logging_size = 2 * erase_sector_size;
 inline constexpr std::size_t udp_logging_base = ntp_base - udp_logging_size;
 inline constexpr std::size_t history_size = 2 * erase_sector_size;
 inline constexpr std::size_t history_base = udp_logging_base - history_size;
-inline constexpr std::size_t linked_flash_size = history_base;
+inline constexpr std::size_t signal_size = 64 * 1024;
+inline constexpr std::size_t signal_base = history_base - signal_size;
+inline constexpr std::size_t linked_flash_size = signal_base;
+// Sector offsets relative to Signal media, followed by the exclusive end.
+enum class SignalRegion { Station, Wspr, Qrss, Fskcw, Dfcw, Hardware, Commit };
+inline constexpr std::array<std::size_t, 8> signal_sectors{0, 2, 6, 8, 10, 12, 14, 16};
+constexpr std::size_t signal_bank_size(SignalRegion region) {
+    const auto index = static_cast<std::size_t>(region);
+    return (signal_sectors[index + 1] - signal_sectors[index]) * erase_sector_size / 2;
+}
+constexpr std::size_t signal_offset(SignalRegion region, bool second) {
+    return signal_sectors[static_cast<std::size_t>(region)] * erase_sector_size +
+           (second ? signal_bank_size(region) : 0);
+}
+static_assert(signal_base == 0x3da000);
+static_assert(signal_sectors.back() * erase_sector_size == signal_size);
 static_assert(history_base == 0x3ea000);
 static_assert(history_base + history_size == udp_logging_base);
 static_assert(udp_logging_base == 0x3ec000);

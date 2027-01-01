@@ -3,40 +3,37 @@
 #include "encoding/message_wire.hpp"
 #include "time/sntp.hpp"
 
+#include <charconv>
 #include <limits>
 namespace wsprrypico::standalone {
 inline constexpr std::uint64_t message_preparation_ns = 2'000'000'000ULL;
 struct MessageSchedule {
     bool enabled = false;
-    std::uint64_t first_start_utc_ns = 0, expires_utc_s = 0;
-    std::uint32_t period_s = 0;
+    unsigned start_minute = 0, start_second = 5;
+    std::uint32_t repeat_minutes = 10;
     encoding::MorseMessage message;
+    static constexpr std::uint64_t minute_ns = 60'000'000'000ULL;
+    static constexpr std::uint32_t maximum_minutes = UINT64_MAX / minute_ns;
+    std::uint64_t interval_ns() const { return repeat_minutes * minute_ns; }
 };
 inline std::optional<MessageSchedule> parse_message_schedule(execution::json::Value root) {
     using namespace execution::json;
-    if (!fields(root, {"enabled", "first_start_utc_ns", "period_s", "expires_utc_s", "message"}))
+    if (!fields(root, {"enabled", "start_minute", "start_second", "repeat_minutes", "message"}))
         return {};
     MessageSchedule s;
-    const auto enabled = *root.get("enabled"), period = *root.get("period_s"),
-               expiry = *root.get("expires_utc_s");
-    const auto number = [](Value v) {
-        return !v.raw.empty() && v.raw.size() <= 10 &&
-               std::all_of(v.raw.begin(), v.raw.end(), [](char c) { return c >= '0' && c <= '9'; });
+    const auto enabled = *root.get("enabled");
+    const auto integer = [](Value value, auto& out) {
+        const auto raw = std::string(value.raw);
+        const auto result = std::from_chars(raw.data(), raw.data()+raw.size(),out);
+        return result.ec == std::errc{} && result.ptr == raw.data()+raw.size() && std::to_string(out)==raw;
     };
-    if ((enabled.raw != "true" && enabled.raw != "false") || !number(period) || !number(expiry) ||
-        !decimal(*root.get("first_start_utc_ns"), s.first_start_utc_ns, true))
-        return {};
-    if (period.integer() < 60 || period.integer() > 86400 || period.integer() % 60 ||
-        expiry.integer() < 0)
+    if ((enabled.raw != "true" && enabled.raw != "false") ||
+        !integer(*root.get("start_minute"), s.start_minute) || s.start_minute > 59 ||
+        !integer(*root.get("start_second"), s.start_second) || s.start_second > 59 ||
+        !integer(*root.get("repeat_minutes"), s.repeat_minutes) || !s.repeat_minutes ||
+        s.repeat_minutes > MessageSchedule::maximum_minutes)
         return {};
     s.enabled = enabled.boolean();
-    s.period_s = static_cast<std::uint32_t>(period.integer());
-    s.expires_utc_s = static_cast<std::uint64_t>(expiry.integer());
-    if (s.first_start_utc_ns < time::sntp_min_utc_ns ||
-        s.first_start_utc_ns >= time::sntp_max_utc_ns ||
-        (s.expires_utc_s && (s.expires_utc_s * 1'000'000'000ULL <= s.first_start_utc_ns ||
-                             s.expires_utc_s > time::sntp_max_utc_ns / 1'000'000'000ULL)))
-        return {};
     auto message = encoding::decode_message(*root.get("message"), false);
     if (!message ||
         !std::all_of(
@@ -50,40 +47,39 @@ inline std::optional<MessageSchedule> parse_message_schedule(execution::json::Va
         return {};
     auto measured = encoding::measure_message(*message);
     if (!measured.error.empty() || measured.calculated_duration_ns + message_preparation_ns >
-                                       std::uint64_t{s.period_s} * 1'000'000'000ULL)
-        return {};
-    if (s.expires_utc_s &&
-        measured.calculated_duration_ns > s.expires_utc_s * 1'000'000'000ULL - s.first_start_utc_ns)
+                                       s.interval_ns())
         return {};
     s.message = std::move(*message);
     return s;
 }
 inline std::string serialize_message_schedule(const MessageSchedule& s) {
     return "{\"enabled\":" + std::string(s.enabled ? "true" : "false") +
-           ",\"first_start_utc_ns\":" + execution::json::quote(std::to_string(s.first_start_utc_ns)) +
-           ",\"period_s\":" + std::to_string(s.period_s) +
-           ",\"expires_utc_s\":" + std::to_string(s.expires_utc_s) +
+           ",\"start_minute\":" + std::to_string(s.start_minute) +
+           ",\"start_second\":" + std::to_string(s.start_second) +
+           ",\"repeat_minutes\":" + std::to_string(s.repeat_minutes) +
            ",\"message\":" + encoding::serialize_message(s.message) + "}";
 }
-// UTC period/phase ceiling and consumed-start rule adapted from WsprryPi
-// WsprryPi devel 5bc24e893646, fleet recurrence grid (MIT).
+// Like next_non_wspr_schedule_time_for_test, with UTC as the station calendar.
+// Earliest is inclusive for the ARM lead. Reference and last are exclusive.
 inline std::optional<std::uint64_t> next_message_slot(const MessageSchedule& s,
-                                                      std::uint64_t earliest, std::uint64_t last) {
-    constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
-    const auto period = std::uint64_t{s.period_s} * 1'000'000'000ULL;
-    if (!period || last == maximum)
+                                                      std::uint64_t reference, std::uint64_t last,
+                                                      std::uint64_t lead = 0) {
+    constexpr auto hour = 60 * MessageSchedule::minute_ns;
+    constexpr auto limit = time::sntp_max_utc_ns;
+    if (reference < time::sntp_min_utc_ns || reference >= limit || last >= limit ||
+        lead >= limit-reference || !s.repeat_minutes || s.repeat_minutes > MessageSchedule::maximum_minutes ||
+        s.start_minute > 59 || s.start_second > 59)
         return {};
-    earliest = std::max(earliest, last + 1);
-    auto next = s.first_start_utc_ns;
-    if (earliest > next) {
-        const auto delta = earliest - next;
-        const auto steps = delta / period + (delta % period != 0);
-        if (steps > (maximum - next) / period)
-            return {};
-        next += steps * period;
+    auto candidate = reference - reference % hour +
+        (s.start_minute * 60ULL + s.start_second) * 1'000'000'000ULL;
+    const auto earliest = std::max(reference + std::max<std::uint64_t>(1, lead), last + 1);
+    if (candidate < earliest) {
+        const auto period = s.interval_ns();
+        const auto count = 1 + (earliest - candidate - 1) / period;
+        if (count > (limit - 1 - candidate) / period) return {};
+        candidate += count * period;
     }
-    if (next >= time::sntp_max_utc_ns)
-        return {};
-    return next;
+    if (candidate >= limit) return {};
+    return candidate;
 }
 } // namespace wsprrypico::standalone

@@ -92,6 +92,13 @@ class RuntimeProfile {
     const ConsumerProfile* consumer_profile() const {
         return has_consumer_profile_ ? &consumer_profile_ : nullptr;
     }
+    // Station data is owned by Signal. Keep the original authentication source.
+    void use_signal_station() {
+        consumer_profile_.callsign.clear();
+        consumer_profile_.locator.clear();
+        consumer_profile_.power_dbm = 0;
+        signal_station_ = true;
+    }
     std::optional<standalone::Config> overlay(const standalone::Config& base) const;
     // Redacted committed selection for USB INFO. This is structural readback,
     // not post-clock TLS admission. Never serialize credentials or owner keys.
@@ -99,6 +106,7 @@ class RuntimeProfile {
 
   private:
     friend class LocalSettings;
+    bool signal_station_ = false;
     void select_config_station(std::uint64_t generation) noexcept;
     std::optional<std::uint64_t> station_source_generation_;
     void clear();

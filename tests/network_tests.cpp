@@ -512,8 +512,9 @@ void operations_tests() {
     m.character_gap_ns = 3000000000;
     m.word_gap_ns = 7000000000;
     standalone::MessageSchedule saved;
-    saved.first_start_utc_ns = f.clock.snapshot().utc_now_ns + 2000000000ULL;
-    saved.period_s = 86400;
+    saved.start_minute = ((f.clock.snapshot().utc_now_ns + 2000000000ULL) / 60000000000ULL) % 60;
+    saved.start_second = ((f.clock.snapshot().utc_now_ns + 2000000000ULL) / 1000000000ULL) % 60;
+    saved.repeat_minutes = 86400 / 60;
     saved.message = m;
     saved.message.mark_frequency_nhz = 135500000000000ULL;
     saved.message.space_frequency_nhz = 135505000000000ULL;

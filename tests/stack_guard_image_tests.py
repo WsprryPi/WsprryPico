@@ -62,22 +62,64 @@ class ProgressBudgetTests(unittest.TestCase):
             'main', 'usb::ManagementEndpoint::receive(int)', 'usb::ManagementEndpoint::dispatch()',
             'HttpRequest const&, unsigned long long)#1}>::_M_invoke',
             'HttpRequest const&, unsigned long long)#1}::operator()', 'network::BrowserApi::handle(int)',
-            'network::BrowserApi::handle_current(int)', 'network::BrowserApi::progress_readback(int)',
+            'network::BrowserApi::handle_current(int)', 'network::BrowserApi::handle_resource(int)',
+            'network::BrowserApi::progress_readback(int)',
             'wsprrypico::standalone::Progress::candidate(int)', 'wsprrypico::standalone::valid_config_combination(int)',
             'wsprrypico::hardware::validate_gps[abi:cxx11]()', 'wsprrypico::hardware::validate_si5351(int)',
             'wsprrypico::hardware::validate_filters[abi:cxx11]()',
             'wsprrypico::hardware::validate(wsprrypico::hardware::PinPlan const&)']
+        native = ['network::' + name + '(int)' for name in (
+            'PicoBootstrapServer::poll', 'PicoHttpServer::poll', 'PicoHttpServer::step',
+            'PicoBootstrapServer::handle_client', 'PicoBootstrapServer::dispatch',
+            'ConsumerRadioApi::handle', 'ConsumerRadioApi::exchange')]
+        self.update = 'network::BrowserApi::save_progress(int)'
+        self.prepare = 'network::BrowserApi::prepare_progress(int)'
+        self.station = 'provisioning::LocalSettings::station_save[abi:cxx11](int)'
+        self.command = 'wsprrypico::standalone::Scheduler::command[abi:cxx11](int)'
+        save = 'wsprrypico::standalone::Store::save_config(int)'
+        parse = 'wsprrypico::standalone::parse_config(int)'
+        self.publish = 'wsprrypico::standalone::Store::publish_signal(int)'
+        serialization = ['wsprrypico::standalone::state_record(int)',
+                         'wsprrypico::standalone::stored_config(int)',
+                         'wsprrypico::standalone::serialize_config[abi:cxx11](int)',
+                         'wsprrypico::hardware::serialize_gps[abi:cxx11](int)']
+        self.exchange = native[-1]
+        edges = {}
+        for path in (self.names, ['main', *native, self.names[5]],
+                     [self.names[7], self.update, self.names[8]],
+                     [self.names[6], self.prepare, self.names[9]],
+                     [self.names[7], self.station, save, parse, self.names[10]],
+                     [self.names[7], self.command, save, self.publish, *serialization]):
+            for caller, callee in zip(path, path[1:]):
+                edges.setdefault(caller, []).append(callee)
         self.image = ''
-        for index, name in enumerate(self.names):
+        for name in dict.fromkeys([*edges, serialization[-1], self.names[-1]]):
             self.image += f'1000 <{name}>:\n1000: b500 push {{r4, lr}}\n'
-            if index == 2:
+            if name in (self.names[2], native[2]):
                 self.image += '1002: 47a0 blx r4\n'
-            elif index + 1 < len(self.names):
-                self.image += f'1002: f000 f000 bl 1000 <{self.names[index + 1]}>\n'
+            else:
+                for callee in edges.get(name, []):
+                    self.image += f'1002: f000 f000 bl 1000 <{callee}>\n'
+
+    def test_native_apply_and_persistence(self):
+        routes = progress_budget(self.image)['routes']
+        self.assertEqual(len(routes), 10)
+        for name in (self.exchange, self.update, self.prepare, self.station, self.command, self.publish):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'headroom'):
+                site = f'1000 <{name}>:\n'
+                progress_budget(self.image.replace(site, site + '1000: b082 sub sp, #24576\n'))
+        site = f'1000 <{self.names[6]}>:\n'
+        with self.assertRaisesRegex(ValueError, 'Recursive'):
+            progress_budget(self.image.replace(site, site + f'1000: f000 f000 bl 1000 <{self.names[6]}>\n'))
+        site = f'1000 <{self.names[7]}>:\n'
+        with self.assertRaisesRegex(ValueError, 'Recursive'):
+            progress_budget(self.image.replace(site, site + f'1000: f000 f000 bl 1000 <{self.names[6]}>\n'))
+        with self.assertRaisesRegex(ValueError, 'Unresolved'):
+            progress_budget(self.image.replace('::Store::save_config(', '::Store::other('))
 
     def test_consumers_and_alternative_branches(self):
         self.assertEqual(progress_budget(self.image)['measured_bytes'], 8 * len(self.names))
-        site = '1000 <' + self.names[8] + '>:\n'
+        site = '1000 <' + self.names[9] + '>:\n'
         image = self.image.replace(site, site + '1004: f000 f000 bl 1000 <wsprrypico::hardware::alternative()>\n')
         image += '1000 <wsprrypico::hardware::alternative()>:\n1000: f5ad 7d80 sub.w sp, sp, #24576\n'
         with self.assertRaisesRegex(ValueError, 'headroom'):
@@ -92,11 +134,12 @@ class ProgressBudgetTests(unittest.TestCase):
         self.assertEqual(progress_budget(self.image + extra)['measured_bytes'], 8 * len(self.names) + 24)
         with self.assertRaisesRegex(ValueError, 'Unresolved stack'):
             progress_budget(self.image + '1002: 44a5 add sp, r4\n')
-        limit = 28672 - 4096 - 8 * len(self.names)
+        routes = progress_budget(self.image)['routes']
+        limit = min(route['remaining_bytes'] for route in routes.values()) - 4096
         for adjustment in (limit, limit + 4):
-            image = self.image + f'1002: f5ad 7d80 sub.w sp, sp, #{adjustment}\n'
+            image = self.image.replace('1000 <main>:', f'1000 <main>:\n1002: f5ad 7d80 sub.w sp, sp, #{adjustment}')
             if adjustment == limit:
-                self.assertEqual(progress_budget(image)['remaining_bytes'], 4096)
+                self.assertEqual(min(r['remaining_bytes'] for r in progress_budget(image)['routes'].values()), 4096)
             else:
                 with self.assertRaisesRegex(ValueError, 'headroom'):
                     progress_budget(image)

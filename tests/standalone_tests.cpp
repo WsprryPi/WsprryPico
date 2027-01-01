@@ -34,12 +34,12 @@ using namespace wsprrypico;
 namespace {
 const std::string example =
     R"({"version":1,"enabled":true,"station":{"callsign":"AA0NT","locator":"EM18","power_dbm":37},"wifi":{"ssid":"test-network","password":"test-password","ntp_ipv4":"192.0.2.1"},"schedules":[{"period_s":120,"phase_s":0}]})";
-struct MemoryFlash : standalone::Flash {
-    std::array<std::uint8_t, 16384> bytes;
+template <std::size_t N> struct TestFlash : standalone::Flash {
+    std::array<std::uint8_t, N> bytes;
     int budget = -1;
     unsigned erases = 0;
     bool read_fail = false;
-    MemoryFlash() {
+    TestFlash() {
         bytes.fill(255);
     }
     bool read(std::size_t offset, std::span<std::uint8_t> data) override {
@@ -73,6 +73,7 @@ struct MemoryFlash : standalone::Flash {
         return true;
     }
 };
+using MemoryFlash = TestFlash<16384>;
 void lookup_tests() {
     time::ServerLookup lookup;
     CHECK(!lookup.begin(0));
@@ -1117,8 +1118,9 @@ void gray_line_scheduler_tests() {
             clock.value.monotonic_now_ns = 116 * ns;
             standalone::MessageSchedule message;
             message.enabled = true;
-            message.first_start_utc_ns = clock.value.utc_now_ns + 5 * ns;
-            message.period_s = 60;
+            message.start_minute = ((clock.value.utc_now_ns + 5 * ns) / 60000000000ULL) % 60;
+            message.start_second = ((clock.value.utc_now_ns + 5 * ns) / 1000000000ULL) % 60;
+            message.repeat_minutes = 60 / 60;
             auto& m = message.message;
             m.job_id = std::string(32, 'a');
             m.mode = mode;
@@ -1427,7 +1429,55 @@ void paired_scheduler_tests() {
             CHECK(engine.prepared == 1 && store.watermark() == first + 120 * ns);
         }
     }
-    for (unsigned fault = 0; fault < 12; ++fault) {
+    // Reconstruct both owners from the actual Signal layout during frame one.
+    // A reboot consumes the reserved second slot but retains confirmed intent.
+    for (unsigned action = 0; action < 3; ++action) {
+        MemoryFlash flash;
+        TestFlash<standalone::flash_layout::signal_size> media;
+        standalone::SignalJournal journal(media);
+        standalone::Store store(flash);
+        store.signal_journal(journal);
+        auto config = scheduled_config();
+        config.callsign = "PJ4/AA0NT";
+        config.locator = "EM18IG";
+        config.schedules = {{240, 0}, {240, 120}};
+        config.enabled = false;
+        CHECK(store.load() && store.apply_wspr(config));
+        config.enabled = true;
+        CHECK(store.save(config));
+        Clock clock;
+        clock.advance(236 * ns);
+        Engine engine;
+        Identity identity;
+        execution::JobService service(clock, engine, identity);
+        standalone::Scheduler scheduler(store, service);
+        scheduler.poll();
+        clock.advance(5 * ns);
+        scheduler.poll();
+        CHECK(engine.began == 1);
+        if (action == 1) CHECK(scheduler.disable_schedules() && scheduler.disable_pending());
+        if (action == 2) {
+            CHECK(scheduler.stop_schedules().find("\"ok\":true") != std::string::npos);
+            CHECK(!service.status().output_active && !store.config()->enabled);
+        }
+        auto after_flash = flash;
+        auto after_media = media;
+        standalone::SignalJournal after_journal(after_media);
+        standalone::Store after(after_flash);
+        after.signal_journal(after_journal);
+        CHECK(after.load() && after.config()->enabled == (action != 2));
+        CHECK(after.watermark() == clock.value.utc_now_ns + 120 * ns);
+        clock.advance(115 * ns);
+        Engine next;
+        execution::JobService service_after(clock, next, identity);
+        standalone::Scheduler reboot(after, service_after);
+        reboot.poll();
+        CHECK(next.prepared == 0);
+        clock.advance(120 * ns);
+        reboot.poll();
+        CHECK(next.prepared == (action == 2 ? 0 : 1));
+    }
+    for (unsigned fault = 0; fault < 14; ++fault) {
         MemoryFlash flash;
         standalone::Store store(flash);
         auto config = scheduled_config();
@@ -1468,6 +1518,16 @@ void paired_scheduler_tests() {
             clock.advance(20 * ns);
             scheduler.poll();
         }
+        if (fault >= 12) {
+            CHECK(scheduler.disable_schedules() && scheduler.disable_pending());
+            standalone::Store interrupted(flash);
+            CHECK(interrupted.load() && interrupted.config()->enabled && interrupted.watermark() == second);
+            if (fault == 13) {
+                CHECK(scheduler.stop_schedules().find("\"ok\":true") != std::string::npos);
+                CHECK(!scheduler.disable_pending() && !service.status().output_active &&
+                      !store.config()->enabled);
+            }
+        }
         // All cancellation paths consume both slots and cannot emit an orphan half.
         if (fault == 1)
             CHECK(scheduler.command("STOP").find("\"suspended\":true") != std::string::npos);
@@ -1496,7 +1556,7 @@ void paired_scheduler_tests() {
             clock.value.state = execution::ClockState::Unsynchronized;
             scheduler.poll();
         }
-        if (fault == 0 || fault == 11) {
+        if (fault == 0 || fault == 11 || fault == 12) {
             CHECK(engine.prepared == 2 && engine.began == 1);
             CHECK(engine.job.events.size() == 162 && engine.job.total_duration_ns == duration);
             for (unsigned i = 0; i < 162; ++i) {
@@ -1523,6 +1583,7 @@ void paired_scheduler_tests() {
         // Reset/UTC rollback, including the second window, never resumes a half.
         standalone::Store reboot_store(flash);
         CHECK(reboot_store.load());
+        if (fault >= 12) CHECK(!reboot_store.config()->enabled);
         clock.value.utc_now_ns = second - 5 * ns;
         clock.value.state = execution::ClockState::Synchronized;
         Engine next_engine;

@@ -39,6 +39,11 @@ export async function checkUnsetGrayDraft({evaluate,section,idle}) {
 export async function checkGrayLine({evaluate,section,idle,capture}) {
   await section('advanced-scheduling');
   await evaluate('grayLineEditor.read()');await idle();
+  assert.equal(await evaluate("document.querySelectorAll('[data-solar=basic]').length"),1);
+  await evaluate("document.querySelector('#gray-line-controls [data-edit-basic]').click()");
+  await idle();
+  assert.equal(await evaluate("document.querySelector('#basic-wspr [data-solar=basic]').getClientRects().length>0"),true);
+  await section('advanced-scheduling');
   const query=`document.querySelector('#gray-line-controls [data-solar="morning"]')`;
   const read=()=>evaluate("api('solar').then(r=>r.data)");
   async function waitStatus(needle) {
@@ -53,13 +58,19 @@ export async function checkGrayLine({evaluate,section,idle,capture}) {
   assert.equal(await evaluate(`${query}.matches(':disabled')`),false);
   const original=await read();
   assert.equal(original.applied.windows.morning.lower_mdeg,-6000);
-  if(original.applied.lists.basic===null)await change('basic','20m');
+  const list='20m, 0 14.0956MHz';
+  await change('basic',list);
+  await waitStatus(/Draft saved/);
+  const basicDraft=await read();
+  assert.deepEqual(basicDraft.applied,original.applied);
+  assert.equal(basicDraft.draft.lists.basic,list);
+  assert.equal(await evaluate("document.querySelector('#basic-wspr button:last-of-type').disabled"),false);
   await change('morning',true);
   await waitStatus(/Draft saved/);
   const staged=await read();
   assert.deepEqual(staged.applied,original.applied);
   assert.equal(staged.draft.windows.morning.enabled,true);
-  await evaluate("document.getElementById('solar-1-save').click()");await waitStatus(/Applied for future/);
+  await evaluate("document.querySelector('#basic-wspr button:last-of-type').click()");await waitStatus(/Applied for future/);
   const applied=await read();assert.deepEqual(applied.applied,staged.draft);assert.equal(applied.draft,null);
   await change('morningList','1234567');await waitStatus(/reconcile/);
   assert.equal(await evaluate(`document.querySelector('[data-solar="morningList"]').value`),'1234567');

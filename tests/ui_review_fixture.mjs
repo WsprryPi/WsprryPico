@@ -57,7 +57,7 @@ try {
     await fixture.time(1000);
     if (profile?.startsWith('first-use:')) await fixture.command({op:'first_use_profile',mode:profile.slice(10)});
     else if (profile) await fixture.command({op:'page_profile', mode:profile});
-    if (messages) await fixture.command({op:'message_review'});
+    if (messages) await fixture.command({op:'message_review',profiles:true});
     if(stopping)throw Error('fixture initialization interrupted');
     let queue = Promise.resolve();
     const server = http.createServer((request, response) => {

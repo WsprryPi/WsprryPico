@@ -19,6 +19,7 @@ struct tcp_pcb {
     err_t (*receive)(void*, tcp_pcb*, pbuf*, err_t) = nullptr;
     err_t (*sent)(void*, tcp_pcb*, u16_t) = nullptr;
     void (*error)(void*, err_t) = nullptr;
+    bool backlog_pending = false;
     unsigned interface = 1, pending = 0, writes = 0;
     bool listener = false, closed = false, aborted = false, no_memory = false;
     bool close_fails = false, write_fails = false;
@@ -40,3 +41,17 @@ err_t tcp_output(tcp_pcb*);
 void tcp_recved(tcp_pcb*, u16_t);
 u16_t pbuf_copy_partial(const pbuf*, void*, u16_t, u16_t);
 void pbuf_free(pbuf*);
+
+inline unsigned pending_accepts = 0;
+inline void tcp_backlog_delayed(tcp_pcb* pcb) {
+    assert(!pcb->backlog_pending && pending_accepts < 2);
+    pcb->backlog_pending = true;
+    ++pending_accepts;
+}
+inline void tcp_backlog_accepted(tcp_pcb* pcb) {
+    if (pcb->backlog_pending) {
+        assert(pending_accepts);
+        pcb->backlog_pending = false;
+        --pending_accepts;
+    }
+}

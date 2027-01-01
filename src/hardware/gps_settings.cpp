@@ -81,26 +81,28 @@ std::string validate_gps(const PinPlan& pins, const std::optional<Si5351Settings
         return error;
     if (!s.enabled)
         return {};
-    auto allocation = validate(pins);
+    // Inspect the selected backend's allocation in place. A second live
+    // GPIO owner table consumes stack throughout nested Si5351 validation.
+    const auto conflicts = [&](const Validation& allocation) -> std::string {
+        if (!allocation.valid())
+            return allocation.error;
+        for (const auto gp : {std::optional(s.rx_gp), std::optional(s.pps_gp), s.tx_gp})
+            if (gp && !allocation.owners[*gp].empty())
+                return "gps_pin_conflict";
+        // PPS and Si5351 loopback reserve complete, separate PWM slices.
+        return {};
+    };
     if (pins.engine == PinPlan::Engine::I2c) {
         if (!si)
             return "si5351_configuration_required";
         const auto complete = validate_si5351(pins, *si, 1u << ((s.pps_gp >> 1u) & 7u), filters);
         if (!complete.valid())
             return "invalid_si5351_allocation";
-        allocation = complete.pins;
-    } else {
-        if (auto error = validate_filters(filters, pins); !error.empty())
-            return error;
-        allocation = validate(with_filter_pins(pins, filters));
+        return conflicts(complete.pins);
     }
-    if (!allocation.valid())
-        return allocation.error;
-    for (const auto gp : {std::optional(s.rx_gp), std::optional(s.pps_gp), s.tx_gp})
-        if (gp && !allocation.owners[*gp].empty())
-            return "gps_pin_conflict";
-    // PPS and Si5351 loopback reserve complete, separate PWM slices.
-    return {};
+    if (auto error = validate_filters(filters, pins); !error.empty())
+        return error;
+    return conflicts(validate(with_filter_pins(pins, filters)));
 }
 std::optional<GpsSettings> parse_gps(std::string_view text) {
     using namespace execution::json;

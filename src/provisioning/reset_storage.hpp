@@ -22,6 +22,7 @@ class ResetStorageTargets final : public ResetTargets {
     void udp_logging(logging::UdpStore& store) {
         udp_ = &store;
     }
+    void signal_media(standalone::Flash& media) { signal_ = &media; }
     void history_journal(history::BootJournal& journal) { history_ = &journal; }
     bool erase_history() override;
     Activity activity() const override {
@@ -42,6 +43,7 @@ class ResetStorageTargets final : public ResetTargets {
   private:
     history::BootJournal* history_ = nullptr;
     logging::UdpStore* udp_ = nullptr;
+    standalone::Flash* signal_ = nullptr;
     standalone::Store& store_;
     standalone::Flash& flash_;
     Media& media_;

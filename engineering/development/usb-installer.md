@@ -1,6 +1,6 @@
 # USB installer
 
-The shared installer is `scripts/usb_installer.py` (version 0.2.0). It runs with Python 3.10 or newer and its standard library on macOS and Linux. Windows and WSL USB operation are unsupported. Integrity checks bind downloads to their source and CI provenance; physical behavior remains scoped to identified boards.
+The shared installer is `scripts/usb_installer.py` (version 0.3.0). It runs with Python 3.10 or newer and its standard library on macOS and Linux. Windows and WSL USB operation are unsupported. Integrity checks bind downloads to their source and CI provenance; physical behavior remains scoped to identified boards.
 
 ## Operator instructions
 
@@ -151,6 +151,8 @@ The tested states include an unconfigured board and a populated configuration wi
 
 Existing pinned SDK 2.3.1 (`079c6f39023649b154152db30f1d781e884879bc`), submodules, Arm GNU 15.3.1 and picotool sources are prerequisites. Compilation invokes the accepted normal `scripts/build_pico.sh` target with a new build directory and its linked engine, flash, USB, stack, and heap checks. It validates generic network-disabled, credential-free defaults, and the linked USB update contract.
 
+For an offline end-to-end check, set the same SDK and picotool source environment variables and run `python3 -B tests/usb_installer_normal_bundle_test.py /new/private/test-directory` from the repository root. The test accepts a dirty checkout, builds the normal RF-capable image, verifies the linked identity and application boundary, and reopens the generated version 4 bundle with `plan`. It leaves the build and bundle in the new directory and requires no USB device.
+
 The explicit developer commands use the selected source revision and a new build directory; these are separate from ordinary public-image installation:
 
 ```sh
@@ -210,3 +212,14 @@ The standalone installer opens existing serial locks without `O_CREAT`, which Li
 Storage contract 3 moves the exclusive application end to `0x103ea000`. The new 8 KiB reservation is independent of the existing UDP logging and other saved regions. The first upgrade from an independently verified legacy image requires `--initialize-history-storage`. The verified legacy image, existing preserved regions, and exact board must be admitted before the installer erases the new reservation. Preserve the reservation byte-for-byte on subsequent upgrades. The installer excludes it from retained flash readback artifacts and binds recovery to the observed region digest.
 
 The supported installer refuses a downgrade that returns the region to application space. Retire the affected Pi authorities before any raw recovery that can restore earlier keys or counters. Recommission with fresh assignments and keys after rollback-capable recovery.
+
+## Recover and Update
+
+Use `recover-update` when an upgrade verified the flash write but the running Pico remains in verification hold and needs a different normal image. An interrupted transfer of the same image uses ordinary `recover`. The correction requires the original private upgrade receipt, preflight, image, redacted flash evidence, unchanged History, and a compatible checked replacement. Leave the board powered until the installer explicitly requests BOOTSEL. Confirm independent RF containment, disabled schedules, and no active job.
+
+1. Check the replacement with `plan`. Supply `recover-update --device SERIAL --board pico2_w --yes --transaction ORIGINAL --bundle CHECKED_DIRECTORY` using the original state directory and selected branch. Use `--local-bundle` for a normal developer bundle. Source changes require an ancestry check. For offline source verification use the corresponding `--source-checkout`.
+2. The first invocation checks the held application and records a private checkpoint. Only after `correction_awaiting_bootsel`, reconnect in BOOTSEL on the same port and use the displayed continuation. It checks the original image and two live flash reads. A first Signal migration must have exactly the initial disabled generation, the correct legacy marker and retained drafts, and matching hardware, credentials, filters and logging. Unexpected changes stop the operation.
+3. A separate transaction backs up the current migrated state and binds the original evidence. A failed write requires that successor for recovery. Programming verifies the entire reserved suffix before a flash-update boot. The installer compares saved settings against the original expected migration exactly once and returns `application_verified_maintenance_held`. No transmission or verification release is authorized by this result.
+4. Inspect the held state. Only when release is intended, use `recover --device SERIAL --board pico2_w --yes --transaction SUCCESSOR --finish-verification` with the same installer. A changed boot, revision, or saved value blocks release. A lost finish acknowledgement is reconciled against the same boot. Check for `complete` and disabled transmission before handback. Keep the linked receipts, installer versions, and backups private. The predecessor remains historical evidence and consumes a recovery slot. Do not edit, replace, or discard either receipt.
+
+Run the hardware-free rehearsal with `python3 -B tests/recover_update_test.py DRIVER OLD_BUNDLE CORRECTED_BUNDLE`. It uses two distinct normal local v4 bundles from the same source revision and the host `usb_management_driver`. The test models an interrupted write and lost finish acknowledgement. Physical enumeration, power interruption, and flash timing require separate qualification.

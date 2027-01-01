@@ -134,3 +134,5 @@ header .documentation-help:has(svg):hover{color:#fff}
   width: auto;
   margin: 0;
 }
+
+.status-actions{display:flex;align-items:center;justify-content:flex-end;gap:.5rem;flex-wrap:wrap;margin-inline-start:auto}.status-actions button{margin:0}

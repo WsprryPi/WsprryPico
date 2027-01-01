@@ -142,9 +142,17 @@ class BrowserApi {
     }
 
   private:
+    std::optional<HttpResponse> admission_error(const HttpRequest&, std::string_view principal,
+                                                 std::string_view authority, ManagementCarrier);
+    std::optional<HttpResponse> prepare_progress(const HttpRequest&, HttpRequest& apply,
+                                                  bool& shared_progress);
     HttpResponse handle_current(const HttpRequest&, std::string_view principal,
                                 std::string_view authority, std::uint64_t transaction,
                                 ManagementCarrier carrier, const application::TestToneAuthority*);
+    HttpResponse handle_resource(const HttpRequest&, std::string_view principal,
+                                 std::uint64_t transaction, ManagementCarrier carrier,
+                                 const application::TestToneAuthority*, bool shared_progress,
+                                 HttpRequest* drive_update);
     logging::UdpStore* udp_store_ = nullptr;
     std::optional<std::uint64_t> udp_test_at_;
     logging::UdpSender* udp_sender_ = nullptr;
@@ -157,6 +165,7 @@ class BrowserApi {
     std::string source_revision_ = "unreported";
     std::uint64_t nominal_sample_hz_ = 0;
     ManagementAvailability management_;
+    std::optional<standalone::Config> station_baseline() const;
     std::optional<standalone::Config> effective_config() const;
     std::optional<standalone::Config> saved_settings() const;
     standalone::Config drive_baseline() const;

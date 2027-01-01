@@ -27,15 +27,10 @@ export async function firstWsprTransmission({cdp,click,field,login,until,control
     await click('review-saved');await until(()=>cdp.evaluate(`!busy && writeState==='ready'`),'restart settings reviewed');
   }
   assert.equal(await cdp.evaluate('snapshot.standalone.reboot_required'),false);
-  await cdp.evaluate(`document.getElementById('config').elements.enabled.click()`);
-  await cdp.evaluate(`document.getElementById('config').requestSubmit()`);
-  await until(()=>cdp.evaluate(`!busy && savedProgress.data.fields.enabled===true`),'enabled draft saved');
-  assert.equal((await control({op:'frequency_state'})).enabled,false,'saving enable draft never applies it');
-  assert.equal(await cdp.evaluate(`document.getElementById('apply-progress').disabled`),false);
-  await click('apply-progress');
-  await until(()=>cdp.evaluate(`!busy && writeState==='ready'`),'confirmed schedule application');
+  assert.equal((await control({op:'frequency_state'})).enabled,false,'draft never applies permission');
+  await click('wspr-enabled');
+  await until(()=>cdp.evaluate('!busy && snapshot.standalone.enabled'),'explicit WSPR enablement');
   assert.equal((await control({op:'frequency_state'})).enabled,true);
-  assert.equal(await cdp.evaluate(`document.getElementById('progress-error-settings-enabled').textContent`),'Saved value applied.');
   assert.equal(await cdp.evaluate(`document.getElementById('save-config').disabled`),false,'confirmed Apply leaves later edits usable');
   await click('refresh');await until(()=>cdp.evaluate('!busy'),'enabled status');
   assert.equal(await cdp.evaluate(`document.getElementById('console-next').textContent`),'WSPR');
@@ -59,11 +54,7 @@ export async function firstWsprTransmission({cdp,click,field,login,until,control
   await click('refresh');await until(()=>cdp.evaluate('!busy'),'complete status');
   assert.equal(await cdp.evaluate('snapshot.job.state'),'complete');
   assert.equal(await cdp.evaluate('snapshot.job.output_active'),false,'dry-run output remains inhibited');
-  await cdp.evaluate(`document.getElementById('config').elements.enabled.click()`);
-  await cdp.evaluate(`document.getElementById('config').requestSubmit()`);
-  await until(()=>cdp.evaluate(`!busy && savedProgress.data.fields.enabled===false`),'disabled draft saved');
-  assert.equal((await control({op:'frequency_state'})).enabled,true,'disable also needs explicit application');
-  await click('apply-progress');await until(()=>cdp.evaluate(`!busy && writeState==='ready'`),'disabled schedule applied');
+  await click('wspr-enabled');await until(()=>cdp.evaluate('!busy && !snapshot.standalone.enabled'),'disabled schedule confirmed');
   assert.equal((await control({op:'frequency_state'})).enabled,false);
   await click('refresh');await until(()=>cdp.evaluate('!busy'),'disabled status');
   assert.equal(await cdp.evaluate(`document.getElementById('console-next').textContent`),'');
@@ -71,5 +62,5 @@ export async function firstWsprTransmission({cdp,click,field,login,until,control
   await control({op:'schedule_tick',delta_ns:'240000000000'});
   assert.deepEqual(await control({op:'accepted_job',surface:'consumer'}),job,'disabled schedule submits no subsequent job');
   await capture('first-wspr-complete-and-disabled');
-  console.log('PASS complete shipped first-use: station application, dial save, enabled draft, explicit apply, WSPR armed/running/complete, explicit disable; no hardware/RF');
+  console.log('PASS complete shipped first-use: station application, dial save, disabled draft, explicit apply and enablement, WSPR armed/running/complete, explicit disable; no hardware/RF');
 }

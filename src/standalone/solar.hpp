@@ -17,6 +17,7 @@ struct DialList {
 struct SolarSettings {
     bool enabled = false, day = true, night = true, ordinary_gps = false;
     GrayLine windows;
+    std::optional<std::uint64_t> day_message_nhz, night_message_nhz;
     std::array<DialList, 5> lists;
     static SolarSettings migrate(const Config&);
     std::optional<Period> select(const std::optional<time::gps::SolarPosition>& ordinary,

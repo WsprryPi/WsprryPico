@@ -9,6 +9,7 @@
 namespace wsprrypico::standalone {
 namespace {
 using namespace execution::json;
+constexpr std::string_view progress_marker = "DRF4";
 void member(std::string& out, std::string_view key, std::string_view value) {
     if (out.size() > 1)
         out += ',';
@@ -103,15 +104,26 @@ bool Progress::load() {
     if (!journal_.data().empty()) {
         auto data = std::string_view(journal_.data());
         if (journal_.record_size() == 4096) {
-            auto boundary = data.find('\0');
-            if (boundary == data.npos || data.size() < boundary + 9)
+            // Earlier staging retained the JSON-only marker before a Solar tail.
+            // Decode that form in place without writing a replacement at boot.
+            const bool tagged = data.starts_with(progress_marker);
+            if (tagged)
+                data.remove_prefix(progress_marker.size());
+            const auto boundary = data.find('\0');
+            if (tagged && (data.empty() || boundary == 0))
                 return false;
-            for (unsigned i = 0; i < 8; ++i)
-                solar_base_ |= std::uint64_t(static_cast<unsigned char>(data[boundary+1+i])) << (8*i);
-            solar_ = SolarRecord::decode(data.substr(boundary + 9));
-            if (!solar_)
+            if (boundary != data.npos) {
+                if (data.size() < boundary + 9)
+                    return false;
+                for (unsigned i = 0; i < 8; ++i)
+                    solar_base_ |= std::uint64_t(static_cast<unsigned char>(data[boundary + 1 + i])) << (8 * i);
+                solar_ = SolarRecord::decode(data.substr(boundary + 9));
+                if (!solar_)
+                    return false;
+                data = data.substr(0, boundary);
+            } else if (!tagged) {
                 return false;
-            data = data.substr(0, boundary);
+            }
         }
         if (data.empty())
             return healthy_ = true;
@@ -162,8 +174,10 @@ bool Progress::load() {
     return true;
 }
 bool Progress::append_progress(std::string text, const SolarSettings* solar, std::uint64_t base) {
-    if (!solar)
+    if (!solar) {
+        if (journal_.record_size() == 4096) text.insert(0, progress_marker);
         return journal_.append(std::move(text));
+    }
     auto packed = SolarRecord::encode(*solar);
     if (!packed || text.size() + 9 + packed->size() > 4032)
         return false;
@@ -177,12 +191,27 @@ bool Progress::stage_solar(const SolarSettings& settings, std::uint64_t base) {
     if (!healthy())
         return false;
     auto copy = settings;
-    const auto& stored = journal_.data();
-    if (!append_progress(stored.substr(0, stored.find('\0')), &copy, base))
+    // Preserve the validated JSON exactly, including private fields, but never
+    // carry the JSON-only sector marker into a combined record.
+    auto stored = std::string_view(journal_.data());
+    if (stored.starts_with(progress_marker))
+        stored.remove_prefix(progress_marker.size());
+    if (!append_progress(std::string(stored.substr(0, stored.find('\0'))), &copy, base))
         return false;
     solar_ = std::move(copy);
     solar_base_ = base;
     return true;
+}
+bool Progress::discard_legacy_signal() {
+    if (!healthy()) return false;
+    if (journal_.data().empty()) return true;
+    auto retained = values_;
+    for (unsigned i = 0; i < 6; ++i) retained[i].reset();
+    const auto text = "{\"schema\":\"saved-progress/3\",\"fields\":" + record(retained) +
+        ",\"receipt\":\"" + std::string(64, '0') + "\",\"outcomes\":{}}";
+    if (journal_.data() != text && journal_.data() != "DRF4" + text &&
+        !append_progress(text, nullptr, 0)) return false;
+    return load() && values_ == retained && !solar_;
 }
 bool Progress::erase() {
     healthy_ = false;

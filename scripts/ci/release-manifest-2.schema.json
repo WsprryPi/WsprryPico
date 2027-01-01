@@ -552,6 +552,16 @@
               "const": "103ea000"
             }
           }
+        },
+        {
+          "properties": {
+            "storage_contract": {
+              "const": 4
+            },
+            "application_end": {
+              "const": "103da000"
+            }
+          }
         }
       ]
     },
@@ -642,6 +652,16 @@
                 3
               ],
               "layout": "88 KiB reserved; application ends at 0x103ea000; E10 is SDK workaround only",
+              "policy": "Preserving update; no whole-flash erase. Downgrade preservation unqualified."
+            },
+            {
+              "configuration": 1,
+              "saved_progress_read": [
+                1,
+                2,
+                3
+              ],
+              "layout": "152 KiB reserved; application ends at 0x103da000; E10 is SDK workaround only",
               "policy": "Preserving update; no whole-flash erase. Downgrade preservation unqualified."
             }
           ]

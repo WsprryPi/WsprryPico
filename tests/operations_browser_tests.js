@@ -17,7 +17,7 @@ function active(v,mode='dfcw') {
     message:{text:'TE',frequency_nhz:'135505000000000',space_frequency_nhz:'135500000000000',dot_ns:'3000000000',dash_ns:'3000000000',repeat_gap_ns:'1000000000',repeat_count:2}};
 }
 function recurring(v) {
-  v.message_schedule.saved={enabled:true,first_start_utc_ns:'1800000120000000000',period_s:120,expires_utc_s:0,
+  v.message_schedule.saved={enabled:true,start_minute:0,start_second:5,repeat_minutes:2,
     message:{mode:'qrss',message:'CQ AA0NT',frequency_nhz:'135500000000000',space_frequency_nhz:'0',
       timing:{dot_ns:'1000000000',dash_ns:'3000000000',intra_gap_ns:'1000000000',character_gap_ns:'3000000000',word_gap_ns:'7000000000'},repeat_count:1,repeat_gap_ns:'0',allow_frequency_adjustment:true}};
   v.message_schedule.state='waiting';v.message_schedule.next_start_utc_ns='1800000120000000000';
@@ -139,7 +139,7 @@ function recurring(v) {
   assert.equal(ops.model(v,caps,'9'.repeat(32)).next,'');
   v.standalone.sync_age_ns='0';assert.equal(ops.model(v,{execution:{maximum_holdover_age_ns:'0'}},'x').state,'Waiting for time');
   v.standalone.sync_age_ns='3600000000001';assert.equal(ops.model(v,caps,'9'.repeat(32)).state,'Waiting for time');
-  v.message_schedule.saved={enabled:false,first_start_utc_ns:'1800000000000000000',period_s:120,expires_utc_s:0,message:{mode:'qrss',message:'PRIVATE',frequency_nhz:'135500000000000',space_frequency_nhz:'0',timing:{dot_ns:'1000000000',dash_ns:'3000000000',intra_gap_ns:'1000000000',character_gap_ns:'3000000000',word_gap_ns:'7000000000'},repeat_count:1,repeat_gap_ns:'0',allow_frequency_adjustment:true}};v.message_schedule.state='paused';v.standalone.sync_age_ns='0';assert.equal(ops.model(v,caps,'x').state,'Waiting for next occurrence');
+  v.message_schedule.saved={enabled:false,start_minute:0,start_second:5,repeat_minutes:2,message:{mode:'qrss',message:'PRIVATE',frequency_nhz:'135500000000000',space_frequency_nhz:'0',timing:{dot_ns:'1000000000',dash_ns:'3000000000',intra_gap_ns:'1000000000',character_gap_ns:'3000000000',word_gap_ns:'7000000000'},repeat_count:1,repeat_gap_ns:'0',allow_frequency_adjustment:true}};v.message_schedule.state='paused';v.standalone.sync_age_ns='0';assert.equal(ops.model(v,caps,'x').state,'Waiting for next occurrence');
   const failed=observation();failed.standalone.enabled=true;failed.standalone.clock_state='synchronized';
   failed.next_wspr_start_utc_ns='1800000120000000000';
   failed.standalone.last_error={code:'INTERNAL_ERROR',message:'INTERNAL_ERROR',retryable:false};

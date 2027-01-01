@@ -254,6 +254,8 @@ struct Driver {
     // Independent engineering adapter boundary for genuine served-page tests.
     network_test::Fixture engineering{0, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", &engineering_engine,
                                       application_policy()};
+    network_test::FixtureFlash<65536> consumer_signal, engineering_signal;
+    standalone::SignalJournal consumer_journal{consumer_signal}, engineering_journal{engineering_signal};
     network_test::Flash engineering_progress_flash;
     standalone::Progress engineering_progress{engineering_progress_flash};
     network_test::Flash progress_flash;
@@ -420,11 +422,16 @@ struct Driver {
            const network_test::Flash* saved = nullptr,
            std::string selected_device = std::string(32, '1'),
            const network_test::Flash* saved_progress = nullptr, bool blank = false,
-           const AccessMedia* saved_access = nullptr)
+           const AccessMedia* saved_access = nullptr,
+           const network_test::FixtureFlash<65536>* saved_signal = nullptr)
         : device(std::move(selected_device)),
           f(boot, device, &consumer_engine, application_policy()) {
         if (retained)
             media = *retained;
+        if (saved_signal) {
+            consumer_signal = *saved_signal;
+            f.store.signal_journal(consumer_journal);
+        }
         if (saved) {
             f.flash = *saved;
             check(f.store.load());
@@ -560,7 +567,7 @@ struct Driver {
                 if (mode == "network-backing")
                     check(f.store.save(*standalone::parse_config(network_test::config)));
             } else {
-                check(mode == "usb" || mode == "overlay");
+                check(mode == "usb" || mode == "overlay" || mode == "migrated");
                 provisioning::ConsumerProfile p;
                 p.device_id = device;
                 p.ssid = "test-network";
@@ -582,6 +589,13 @@ struct Driver {
                                       provisioning::serialize_consumer_profile(p)));
             }
             check(runtime.load(profiles, device, provisioning::BuildBundleState::Absent));
+            if (mode == "migrated") {
+                check(f.store.save(*standalone::parse_config(network_test::config)));
+                f.store.signal_journal(consumer_journal);
+                check(f.store.load() && f.store.config() && f.store.config()->callsign.empty() &&
+                      !f.store.config()->enabled);
+                runtime.use_signal_station();
+            }
             std::destroy_at(&f.scheduler);
             std::construct_at(&f.scheduler, f.store, f.service);
             if (!runtime.standalone_boot_ready(profiles,
@@ -613,6 +627,13 @@ struct Driver {
             return "{}";
         }
         if (op == "message_review") {
+            if (v.get("profiles") && v.get("profiles")->boolean())
+            for (auto* fixture : {&f, &engineering}) {
+                const auto config = fixture->store.config();
+                fixture->store.signal_journal(fixture == &f ? consumer_journal : engineering_journal);
+                check(fixture->store.load());
+                if (config) check(fixture->store.apply_wspr(*config));
+            }
             // Model a boot after the fixture's initial saved configuration.
             // This runs before serving the opt-in CW review and never on a device.
             for (auto* fixture : {&f, &engineering}) {
@@ -678,6 +699,8 @@ struct Driver {
         }
         if (op == "frequency_state") {
             standalone::Store retained(f.flash);
+            standalone::SignalJournal observed(consumer_signal);
+            if (f.store.signal_layout()) retained.signal_journal(observed);
             check(retained.load());
             const auto& config = retained.config();
             return "{\"saved_dial_hz\":" +
@@ -710,7 +733,7 @@ struct Driver {
             return result;
         }
         if (op == "flash_failure") {
-            f.flash.fail = v.get("fail")->boolean();
+            consumer_signal.fail = f.flash.fail = v.get("fail")->boolean();
             return "{}";
         }
 #ifdef WSPRRY_PICO_BOOTSTRAP_RECOVERY_TEST
@@ -1065,11 +1088,13 @@ int main(int argc, char** argv) {
         if (root->get("op")->string() == "reboot") {
             const auto media = driver->media;
             const auto flash = driver->f.flash;
+            const bool profiles = driver->f.store.signal_layout();
+            const auto signal = driver->consumer_signal;
             const auto progress_flash = driver->progress_flash;
             const auto access_media = driver->access_media;
             driver.reset();
             driver = std::make_unique<Driver>(++boot, &media, &flash, device, &progress_flash,
-                                              false, &access_media);
+                                              false, &access_media, profiles ? &signal : nullptr);
             std::cout << "{}" << std::endl;
         } else
             std::cout << driver->command(*root) << std::endl;

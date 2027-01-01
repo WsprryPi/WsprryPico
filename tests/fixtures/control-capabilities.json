@@ -418,8 +418,8 @@
       "schema": "message-schedule",
       "path": "/api/control/v1/message-schedule",
       "pause": "/api/control/v1/message-schedule/pause",
-      "min_period_s": 60,
-      "max_period_s": 86400,
+      "min_repeat_minutes": 1,
+      "max_repeat_minutes": 307445734,
       "max_storage_bytes": 1984,
       "preparation_lead_ns": "2000000000"
     },
@@ -523,6 +523,7 @@
       "write": "/api/control/v1/solar",
       "method": "PUT",
       "activation": "explicit_apply",
+      "restore_unconfigured": true,
       "entries_per_list": 32,
       "maximum_record_bytes": 2047,
       "rotation": "ram",

@@ -126,7 +126,7 @@ try {
     const other=f.client();await f.time(f.now+1000);await f.login(other);
     const scheduleRead=await other.request('message-schedule'),schedule=await scheduleRead.json();
     const scheduleNow=await (await other.request('operations')).json();
-    const recurring={enabled:true,first_start_utc_ns:(BigInt(scheduleNow.standalone.utc_now_ns)+600000000000n).toString(),period_s:1200,expires_utc_s:0,
+    const recurring={enabled:true,start_minute:Number(BigInt(scheduleNow.standalone.utc_now_ns)/60000000000n+10n)%60,start_second:5,repeat_minutes:20,
         message:{mode:'qrss',message:'CQ AA0NT',frequency_nhz:'135500000000000',space_frequency_nhz:'0',
             timing:{dot_ns:'1000000000',dash_ns:'3000000000',intra_gap_ns:'1000000000',character_gap_ns:'3000000000',word_gap_ns:'7000000000'},
             repeat_count:1,repeat_gap_ns:'0',allow_frequency_adjustment:true}};
@@ -146,7 +146,7 @@ try {
     for(const mode of ['qrss','fskcw','dfcw']) {
         const read=await other.request('message-schedule'),resource=await read.json();
         const before=await (await other.request('operations')).json();
-        const next={...recurring,first_start_utc_ns:(BigInt(before.standalone.utc_now_ns)+2000000000n).toString(),
+        const next={...recurring,start_minute:Number((BigInt(before.standalone.utc_now_ns)/1000000000n+3n)/60n%60n),start_second:Number((BigInt(before.standalone.utc_now_ns)/1000000000n+3n)%60n),
             message:{...recurring.message,mode,message:'TE',frequency_nhz:'135500000000000',
                 space_frequency_nhz:mode==='qrss'?'0':mode==='dfcw'?'135505000000000':'135495000000000',
                 timing:{dot_ns:'3000000000',dash_ns:'9000000000',intra_gap_ns:'1000000000',character_gap_ns:'3000000000',word_gap_ns:'7000000000'}}};

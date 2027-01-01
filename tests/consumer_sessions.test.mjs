@@ -49,6 +49,20 @@ await run('final TCP ACK releases both HTTP tasks before another service poll',a
   assert.equal(stats.connections,0,'release directly in the ACK callback, without another poll');
   assert.equal((await a.publicStatus()).state,'empty','the next request still reaches the production handler');
 });
+await run('owner trust routes cannot write settings through public station or AP requests',async f=>{
+  for(const [host,ap] of [['192.168.1.53',false],['192.168.4.1',true]]) {
+    const client=f.client(host,ap);await client.identity();
+    const before=await f.command({op:'stats'});
+    const saved=await (await client.publicRead('config')).json();
+    for(const route of ['owners/propose','owners/approve','owners/remove','clients/enroll',
+                        'clients/revoke','trust/renew','network/replace','reset/intent']) {
+      const reply=await f.fetch(host,ap,'/api/owner/v1/'+route,{method:'POST',body:'{}'});
+      assert.ok([400,403,404,405].includes(reply.status),route+' '+reply.status);
+    }
+    assert.equal((await f.command({op:'stats'})).config_sequence,before.config_sequence);
+    assert.deepEqual(await (await client.publicRead('config')).json(),saved);
+  }
+});
 await run('public settings and full observations are read-only without occupying or renewing a login',async f=>{
   for(const [host,ap] of [['192.168.1.53',false],['192.168.4.1',true]]) {
     const client=f.client(host,ap);await client.identity();
@@ -67,7 +81,7 @@ await run('recurring message profile uses authenticated encrypted management and
   const a=f.client();await f.login(a);
   const read=await a.request('message-schedule'),resource=await read.json();
   assert.equal(resource.schema,'message-schedule');
-  const saved={enabled:false,first_start_utc_ns:'1793001605000000000',period_s:1200,expires_utc_s:0,
+  const saved={enabled:false,start_minute:0,start_second:5,repeat_minutes:20,
     message:{mode:'dfcw',message:'CQ AA0NT',frequency_nhz:'10140000000000000',space_frequency_nhz:'10140005000000000',
       timing:{dot_ns:'1000000000',dash_ns:'3000000000',intra_gap_ns:'1000000000',character_gap_ns:'3000000000',word_gap_ns:'7000000000'},
       repeat_count:1,repeat_gap_ns:'3000000000',allow_frequency_adjustment:true}};

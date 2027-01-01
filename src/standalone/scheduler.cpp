@@ -206,10 +206,13 @@ std::optional<encoding::MorseMessage> Scheduler::selected_message(std::uint64_t 
         return {};
     auto message = store_.message_schedule()->message;
     const GrayLinePeriod* gray = nullptr;
+    std::optional<std::uint64_t> mark;
     if (store_.solar()) {
         const auto period = solar_period(utc, raw);
         if (!period)
             return {};
+        if (*period == Period::Day) mark = store_.solar()->day_message_nhz;
+        if (*period == Period::Night) mark = store_.solar()->night_message_nhz;
         if (*period == Period::Morning)
             gray = &store_.solar()->windows.morning;
         if (*period == Period::Evening)
@@ -217,9 +220,9 @@ std::optional<encoding::MorseMessage> Scheduler::selected_message(std::uint64_t 
     } else {
         gray = gray_period(gray_selection(utc, raw));
     }
-    if (!gray || !gray->message_frequency_nhz)
-        return message;
-    const auto frequency = *gray->message_frequency_nhz;
+    if (gray) mark = gray->message_frequency_nhz;
+    if (!mark) return message;
+    const auto frequency = *mark;
     if (message.mode == "dfcw") {
         const auto offset = message.space_frequency_nhz - message.mark_frequency_nhz;
         if (frequency > UINT64_MAX - offset)
@@ -365,6 +368,13 @@ void Scheduler::poll() {
     service_.poll();
     if (service_.maintenance())
         return; // No slot/watermark reservation while USB maintenance is pending.
+    if (disable_pending_) {
+        if (pair_) poll_pair();
+        else if (message_job_) (void)poll_message();
+        if (!pair_ && !message_job_ && idle() && store_.disable_schedules())
+            disable_pending_ = false;
+        return;
+    }
     poll_skip();
     if (poll_message())
         return;
@@ -507,14 +517,17 @@ std::optional<std::uint64_t> Scheduler::next_message_start() const {
 }
 std::optional<std::uint64_t> Scheduler::next_message_candidate(const execution::ClockSnapshot& now) const {
     if (!store_.healthy() || !store_.message_schedule() || !store_.message_schedule()->enabled ||
-        suspended_ || message_pause_pending_ || message_recovery_required() || reboot_required_)
+        disable_pending_ || suspended_ || message_pause_pending_ || message_recovery_required() || reboot_required_)
         return {};
     if (!clock_ready(now, service_.config()) || message_lead_ns() > time::sntp_max_utc_ns ||
         now.utc_now_ns > time::sntp_max_utc_ns - message_lead_ns())
         return {};
     const auto& schedule = *store_.message_schedule();
-    const auto next =
-        next_message_slot(schedule, now.utc_now_ns + message_lead_ns(), store_.watermark());
+    const auto next = message_candidate_ && candidate_revision_ == store_.config_sequence() &&
+                              *message_candidate_ >= now.utc_now_ns + message_lead_ns() &&
+                              *message_candidate_ > store_.watermark()
+                          ? message_candidate_
+                          : next_message_slot(schedule, now.utc_now_ns, store_.watermark(), message_lead_ns());
     if (!next)
         return {};
     const auto measured = encoding::measure_message(schedule.message, service_.config().max_events,
@@ -523,16 +536,15 @@ std::optional<std::uint64_t> Scheduler::next_message_candidate(const execution::
     if (!measured.error.empty() ||
         !time::duration_utc_bound(measured.calculated_duration_ns, now, duration))
         return {};
-    const auto expiry = schedule.expires_utc_s * ns;
-    if (expiry && (*next >= expiry || duration > expiry - *next))
+    if (duration > time::sntp_max_utc_ns - *next)
         return {};
     return next;
 }
 std::optional<std::uint64_t> Scheduler::next_wspr_start() const {
     const auto now = service_.clock_snapshot();
-    if (!store_.healthy() || !store_.config() || !store_.config()->enabled || suspended_ ||
+    if (!store_.healthy() || !store_.config() || !store_.config()->enabled || disable_pending_ || suspended_ ||
         reboot_required_ || !clock_ready(now, service_.config()) || !idle() || pair_ ||
-        (!store_.solar() && store_.message_schedule() && store_.message_schedule()->enabled))
+        (store_.message_schedule() && store_.message_schedule()->enabled))
         return {};
     const auto& c = *store_.config();
     if (!store_.solar() && !c.wspr_dial_frequency_hz)
@@ -654,7 +666,8 @@ std::string Scheduler::message_status() const {
 bool Scheduler::finish_message_pause() {
     if (!idle() || message_job_)
         return true; // Pending, never interrupt an accepted job.
-    if (store_.message_schedule()) {
+    // A redundant pause cannot apply the last CW profile over WSPR or clear a draft.
+    if (store_.message_schedule() && store_.message_schedule()->enabled) {
         auto paused = *store_.message_schedule();
         paused.enabled = false;
         if (!store_.save_message_schedule(paused))
@@ -665,7 +678,15 @@ bool Scheduler::finish_message_pause() {
     message_saved();
     return true;
 }
+bool Scheduler::disable_schedules() {
+    disable_pending_ = true;
+    if (pair_ || message_job_ || !idle()) return true;
+    if (!store_.disable_schedules()) return false;
+    disable_pending_ = false;
+    return true;
+}
 std::string Scheduler::stop_schedules() {
+    disable_pending_ = true;
     const bool resume_by_enable = !suspended_ || native_stop_suspended_;
     const auto stopped = command("STOP");
     const auto result = execution::json::parse(stopped);
@@ -678,9 +699,20 @@ std::string Scheduler::stop_schedules() {
     if (!store_.disable_schedules() ||
         (store_.message_in_flight() && !store_.clear_message_flight()))
         return error("storage_fault");
+    disable_pending_ = false;
     message_job_.reset();
     message_saved();
     return status();
+}
+bool Scheduler::save_cw_draft(const MessageSchedule& draft) {
+    const auto before = store_.config_sequence();
+    if (!store_.save_cw_draft(draft))
+        return false;
+    // A draft changes the journal revision but not the applied recurrence.
+    // Carry forward only a candidate that was current before this write.
+    if (message_candidate_ && candidate_revision_ == before)
+        candidate_revision_ = store_.config_sequence();
+    return true;
 }
 bool Scheduler::pause_message() {
     if (!store_.message_schedule() && !store_.message_in_flight())
@@ -745,10 +777,14 @@ bool Scheduler::poll_message() {
         return false;
     if (!idle() || suspended_ || reboot_required_ || !store_.healthy())
         return true;
-    const auto next = next_message_start();
+    const auto now = service_.clock_snapshot();
+    const auto next = next_message_candidate(now);
     if (!next)
         return !store_.solar();
-    const auto now = service_.clock_snapshot();
+    message_candidate_ = next;
+    candidate_revision_ = store_.config_sequence();
+    if (!daylight_allowed(*next, now.monotonic_now_ns))
+        return !store_.solar();
     if (*next - now.utc_now_ns > std::max(10 * ns, message_lead_ns() + ns))
         return !store_.solar();
     const auto selected = selected_message(*next, now.monotonic_now_ns);
@@ -1063,11 +1099,15 @@ std::string Scheduler::command(std::string_view line, ConfigPurpose purpose) {
         return error(conflict);
     if (!store_.config_fits(*config))
         return error("saved_settings_too_large");
-    if (!store_.solar() && !hardware_write && config->enabled && store_.message_schedule() &&
+    if (!hardware_write && config->enabled && store_.message_schedule() &&
         store_.message_schedule()->enabled)
         return error("message_schedule_enabled");
+    // Shared settings retain all normal validation but cannot select WSPR.
+    const bool apply_wspr = purpose == ConfigPurpose::ApplyWspr;
     if (!store_.healthy() ||
-        ((!store_.config() || *store_.config() != *config) && !store_.save(*config)))
+        ((!store_.config() || *store_.config() != *config ||
+          (store_.signal_layout() && apply_wspr && !config->enabled)) &&
+         !(apply_wspr ? store_.apply_wspr(*config) : store_.save(*config))))
         return error("storage_fault");
     if (first_drive)
         active_network_ = network_digest(*config);

@@ -13,7 +13,18 @@
 
 int main() {
     using namespace wsprrypico::standalone::flash_layout;
-    CHECK(linked_flash_size == history_base);
+    CHECK(linked_flash_size == 0x3da000);
+    std::size_t next = linked_flash_size;
+    for (auto region : {SignalRegion::Station, SignalRegion::Wspr, SignalRegion::Qrss,
+                        SignalRegion::Fskcw, SignalRegion::Dfcw, SignalRegion::Hardware,
+                        SignalRegion::Commit}) {
+        for (bool second : {false, true}) {
+            CHECK(signal_base + signal_offset(region, second) == next);
+            CHECK(signal_bank_size(region) == (region == SignalRegion::Wspr ? 8192 : 4096));
+            next += signal_bank_size(region);
+        }
+    }
+    CHECK(next == history_base);
     CHECK(history_base == 0x3ea000);
     CHECK(history_size == 2 * erase_sector_size);
     CHECK(history_base + history_size == udp_logging_base);

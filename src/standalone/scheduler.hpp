@@ -17,11 +17,14 @@ class Scheduler {
     std::string message_status() const;
     std::string gray_line_status() const;
     std::optional<std::uint64_t> next_wspr_start() const;
+    bool save_cw_draft(const MessageSchedule& draft);
     bool pause_message();
     std::string_view solar_selection() const;
     // Explicit authenticated native stop: suspend, reconcile scheduler-owned
     // output, then durably disable both schedules. No foreign-owner takeover.
     std::string stop_schedules();
+    bool disable_schedules();
+    bool disable_pending() const { return disable_pending_; }
     void resume_wspr_schedule() {
         if (native_stop_suspended_ && store_.config() && store_.config()->enabled && idle() && !message_recovery_required()) {
             suspended_ = false;
@@ -35,6 +38,7 @@ class Scheduler {
         return message_recovery_required_ || (store_.message_in_flight() && !message_job_);
     }
     void message_saved(bool resume = false) {
+        message_candidate_.reset();
         message_pause_pending_ = false;
         message_recovery_required_ = false;
         message_error_ = execution::ErrorCode::None;
@@ -97,8 +101,8 @@ class Scheduler {
     }
     // Hardware intent is internal to the validated shared configuration writer.
     // Console CONFIG and all transmission-setting writes retain full prerequisites.
-    enum class ConfigPurpose { General, Hardware, Drive };
-    std::string command(std::string_view line, ConfigPurpose purpose = ConfigPurpose::General);
+    enum class ConfigPurpose { Shared, Hardware, Drive, ApplyWspr };
+    std::string command(std::string_view line, ConfigPurpose purpose = ConfigPurpose::Shared);
     std::string status(const execution::ServiceStatus* observation = nullptr) const;
 
   private:
@@ -144,11 +148,15 @@ class Scheduler {
     std::uint64_t sequence_ = 0;
     execution::ErrorCode last_error_ = execution::ErrorCode::None;
     std::string last_job_;
+    // Poll owns the pending occurrence. Status reads cannot re-anchor it.
+    std::optional<std::uint64_t> message_candidate_;
+    std::uint64_t candidate_revision_ = 0;
     std::optional<std::string> message_job_;
     std::string last_message_job_, last_message_result_;
     bool message_pause_pending_ = false, message_recovery_required_ = false;
     execution::ErrorCode message_error_ = execution::ErrorCode::None;
     bool reboot_required_ = false, suspended_ = false, pin_restart_required_ = false;
+    bool disable_pending_ = false;
     bool native_stop_suspended_ = false;
     bool external_network_restart_required_ = false;
     bool boot_configured_ = false;

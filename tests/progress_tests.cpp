@@ -237,7 +237,7 @@ struct TornFlash : Flash {
     bool program(std::size_t offset, std::span<const std::uint8_t> data) override {
         if (pages==0) {std::copy_n(data.begin(),17,bytes.begin()+offset);return false;}
         if (pages>0) --pages;
-        return Flash::program(offset,data);
+        return network_test::Flash::program(offset,data);
     }
 };
 void torn_progress() {

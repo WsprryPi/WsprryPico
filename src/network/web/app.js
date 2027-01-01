@@ -57,7 +57,7 @@ const radio = globalThis.WsprryPicoConsumerRadio?.createClient();
 let session = requestId();
 let capabilitiesBoot = null, pinChoices = null, filterSaved = null;
 let revision = '', currentConfig = null, snapshot = null, capabilities = null, busy = false, online = false, dirty = false, observedAt = '';
-let nativeStopUnknown = false;
+let nativeStopUnknown = false, disablePending = false;
 const si5351Editor = $('si5351-settings') ? WsprrySi5351.create($('si5351-settings'), {
   compact:true,
   changed:()=>{dirty=true;showDraftComparison();lockPins();}
@@ -105,6 +105,7 @@ function consoleState(state,explanation,problem = '') {
 }
 function clearConsole(reason = 'Read a fresh observation before using controls.') {
   operationsSnapshot=null; consoleObservedMs=0;
+  if ($('signal-required')) $('signal-required').hidden=true;
   consoleState(reconnectRunning ? 'Reset unconfirmed · reconnecting' : restartSent ? 'Reset unconfirmed' : 'Status unavailable',reason);
   for(const id of ['state','output','clock','owner','network']) consolePut(id,'Unknown');
   consolePut('job-progress','Progress unavailable · status unknown');
@@ -121,7 +122,7 @@ function clearPrivateStatus() {
   clearConsole('Signed out. Read-only transmitter status remains available.');
   for(const id of ['job-result','message-result','job-progress','standalone-status','recovery','saved-active-status','saved-readback','hostname-status','pico-password-status','progress-settings-status','progress-station-status','progress-engineering-station-status','progress-engineering-network-status','message-schedule-status']) consolePut(id,'');
   if($('saved-readback-details')) $('saved-readback-details').hidden=true;
-  hostnameState=null; picoPasswordState=null; messageScheduleReadback=null;
+  hostnameState=null; picoPasswordState=null; messageScheduleReadback=null; appliedMessage=null;
   timingEditor?.invalidate(); filterEditor?.invalidate(); filterSaved=null; calibrationEditor?.invalidate(); ntpTimeoutEditor?.invalidate(); grayLineEditor?.invalidate(); driveEditor?.invalidate(); frequencyEditor?.invalidate();
   for(const id of ['rf-calibration-status','ntp-timeout-status','gpio-drive-status','gpio-drive-draft-status','standalone-frequency-status']) consolePut(id,'Controls locked. Read this setting again after unlocking; your entry is preserved.');
   $('draft-comparison').replaceChildren();
@@ -130,6 +131,9 @@ function clearPrivateStatus() {
 function renderConsole() {
   if (!operationsSnapshot) return;
   privateStatusVisible=true;
+  if ($('signal-required')) $('signal-required').hidden=!(
+    operationsSnapshot.standalone.storage_healthy && operationsSnapshot.standalone.schedules.length===0 &&
+    operationsSnapshot.message_schedule.state==='not_configured');
   const view=WsprryOperations.model(operationsSnapshot,capabilities,session);
   consoleState(nativeStopUnknown ? 'Native stop unconfirmed' : view.state,nativeStopUnknown ? 'Read stop status to confirm output and ownership. Your settings drafts are preserved.' : view.explanation,nativeStopUnknown ? 'Read stop status to confirm output and ownership. Your settings drafts are preserved.' : view.warning);
   if($('console-state')) $('console-state').hidden=operationsSnapshot.job.state==='empty' && !view.warning && !nativeStopUnknown && view.state!=='Recovery required';
@@ -152,7 +156,7 @@ function utcNowMs() {
 function utcFieldMs(input) {
   return globalThis.WsprryUtcDateTime ? WsprryUtcDateTime.parse(input.value)?.ms ?? NaN : Date.parse(input.value.replace(' ','T')+'Z');
 }
-const utcEditors = globalThis.WsprryUtcDateTime ? ['schedule-expiry','message-start','message-until']
+const utcEditors = globalThis.WsprryUtcDateTime ? ['schedule-expiry']
   .map(id=>$(id)).filter(input=>input?.closest?.('[data-utc-picker]'))
   .map(input=>WsprryUtcDateTime.create(input,utcNowMs)) : [];
 let picoPasswordState = null, frequencyRefreshing = false, activeEditor=null;
@@ -274,7 +278,40 @@ async function lockAccess() {
 async function refreshPublicStatus() {
   if (radio && !radio.authenticated) await refresh(!settingsLoadedBoot,true);
 }
-let messageScheduleReadback=null, messageScheduleUncertain=false;
+let messageScheduleReadback=null, messageScheduleUncertain=false, appliedMessage=null;
+function editorMode() {
+  return $('signal-editor').value==='cw' ? $('message-mode').value : 'wspr';
+}
+if ($('signal-select')) $('signal-select').onclick=()=>{
+  const observed=messageScheduleReadback, mode=editorMode();
+  if (!observed || $('signal-select').disabled) return;
+  const stop=observed.data.selection.enabled;
+  if (stop && !confirm('Stop transmission immediately and select saved '+mode.toUpperCase()+' settings? Transmission will stay disabled.')) return;
+  return action(async()=>{
+    if (observed!==messageScheduleReadback || nativeStopUnknown || messageScheduleUncertain || mode!==editorMode())
+      throw Error('Selection cancelled. Review the current Signal settings and try again.');
+    clearTimeout(cwDraftTimer);
+    try {
+      const body={schema:'message-schedule',target:observed.data.target,select:{mode,stop}};
+      const reply=checkedMessageSchedule(await api('message-schedule','PUT',body,observed.revision));
+      if (reply.data.selection.mode!==mode || reply.data.selection.enabled) throw Error('Profile selection unconfirmed.');
+      messageScheduleReadback=reply;
+      describeMessageSchedule();
+      await refresh();
+    } catch(error) {
+      messageScheduleUncertain=true;
+      if (stop) nativeStopUnknown=true;
+      throw error;
+    }
+  });
+};
+if ($('signal-editor')) $('signal-editor').onchange=()=>{
+  messageSchedulingControls();
+  const cw=$('signal-editor').value==='cw';
+  $('wspr-editor').hidden=cw;
+  $('message-section').open=cw;
+  if (cw) $('message-section').scrollIntoView({block:'start'});
+};
 let engineeringStationDirty = false, engineeringNetworkDirty = false;
 let writeState = 'readback', savedReadback = null, saveAttempt = null, retirementDiscovery = null;
 let settingsRecoveryNeeded = false, settingsReviewRequested = false;
@@ -289,11 +326,20 @@ const frequencyEditor = globalThis.WsprryStandaloneFrequency && $('standalone-fr
   stationActions:draft=>draft ? `Choose ${$(radio ? 'apply-station-progress' : 'apply-engineering-station-progress').textContent}.` : `Complete the station fields in WSPR Configuration, choose ${$(radio ? 'save-station-progress' : 'save-engineering-station-progress').textContent}, then ${$(radio ? 'apply-station-progress' : 'apply-engineering-station-progress').textContent}.`,
   exchange:async (method,body,match,resource = 'standalone-frequency')=>{if (!WsprryStandaloneFrequency.supported(capabilities?.standalone_frequency)) throw new Error('Standalone frequency configuration is unsupported.'); return api(resource,method,body,match,30000,true);},
   onError:error=>radioSettingsError(error,'frequency'),
-  afterSave:result=>reconcileConfirmedSettings(result,result.data.target,'Frequency saved. Schedule settings are ready to edit; saving a frequency does not enable schedules.')
+  afterSave:async result=>{
+    if(await reconcileConfirmedSettings(result,result.data.target,'Frequency saved. Schedule settings are ready to edit; saving a frequency does not enable schedules.'))
+      await grayLineEditor?.read();
+  }
 }) : null;
 if ($('rf-calibration-form')) $('rf-calibration-form').onsubmit = event => event.preventDefault();
 if ($('ntp-timeout-form')) $('ntp-timeout-form').onsubmit = event => event.preventDefault();
 const grayLineEditor = globalThis.WsprryGrayLine?.mount($('gray-line-controls'), {
+  basicHost:$('basic-wspr'),
+  showBasic:()=>{
+    $('signal-editor').value='wspr';
+    $('signal-editor').onchange();
+    $('wspr-editor').closest('details').open=true;
+  },
   exchange: (method,body,match)=>api('solar',method,body,match),
   expectedTarget:()=>({device_id:localIdentity?.device_id || operationsTarget?.device_id || hostnameState?.target.device_id,boot_id:snapshot?.job.boot_id}),
   onPolicy:active=>{
@@ -395,7 +441,7 @@ function showProgress() {
   $('save-config').textContent = 'Save WSPR configuration';
   if ($('save-station-progress')) $('save-station-progress').textContent = 'Save valid station fields';
   $('apply-progress').hidden = false;
-  $('apply-progress').disabled = writeState !== 'ready' || !currentConfig || !['enabled','schedules','expires_utc_s'].some(key=>Object.hasOwn(savedProgress.data.fields,key));
+  $('apply-progress').disabled = writeState !== 'ready' || !currentConfig || !['schedules','expires_utc_s'].some(key=>Object.hasOwn(savedProgress.data.fields,key));
   for (const domain of ['station','network']) {
     $('apply-engineering-' + domain + '-progress').hidden = Boolean(radio);
     $('apply-engineering-' + domain + '-progress').disabled = writeState !== 'ready' || savedProgress.data.draft_revision === '0' || !savedProgress.data.apply_domains[domain];
@@ -418,7 +464,6 @@ async function readProgress(fillDraft = false) {
       f[key].value = stationEntry(result.data,key);
       if (radio) $('consumer-' + (key === 'power_dbm' ? 'power' : key)).value = stationEntry(result.data,key);
     }
-    if (Object.hasOwn(v,'enabled')) f.enabled.checked = v.enabled === true;
     if (Object.hasOwn(v,'schedules')) f.schedules.value = Array.isArray(v.schedules) ? v.schedules.map(x=>`${x.period_s} / ${x.phase_s}`).join('\n') : '';
     if (Object.hasOwn(v,'expires_utc_s')) f.expiry.value = v.expires_utc_s ? new Date(v.expires_utc_s*1000).toISOString().slice(0,19) : '';
     utcEditors.forEach(editor=>editor.sync());
@@ -506,7 +551,6 @@ async function saveConfigProgress(domain = 'radio') {
       const [period_s,phase_s] = line.split('/').map(v=>progressNumber(v.trim()));return {period_s,phase_s};
     });
     else if (key === 'expires_utc_s') fields[key] = f.expiry.validity?.badInput ? 'invalid' : f.expiry.value ? progressNumber(String(utcFieldMs(f.expiry)/1000)) : 0;
-    else if (key === 'enabled') fields.enabled = f.enabled.checked;
     else if (['callsign','locator','power_dbm','ntp_ipv4'].includes(key)) {
       const text = f[key].value.trim();
       fields[key] = key === 'power_dbm' && f[key].validity?.badInput ? 'invalid' : text === '' ? null : key === 'power_dbm' ? progressNumber(text) : key === 'ntp_ipv4' ? text : text.toUpperCase();
@@ -607,7 +651,6 @@ function showDraftComparison() {
     row('Station identity',label,radio ? $('consumer-'+(key === 'power_dbm' ? 'power' : key)).value : f[key].value,p?.station?.[key],c?.station?.[key]);
   row('Wi-Fi','Wi-Fi network',radio ? $('consumer-ssid').value : f.ssid.value,member(progress('wifi',c?.wifi),'ssid'),c?.wifi?.ssid);
   row('Wi-Fi','Time server',radio ? $('consumer-time-server').value : f.ntp_ipv4.value,progress('ntp_ipv4',c?.wifi?.ntp_ipv4),c?.wifi?.ntp_ipv4);
-  row('Schedules and pins','Standalone schedule enabled',f.enabled.checked,progress('enabled',c?.enabled),c?.enabled);
   row('Schedules and pins','Schedules (interval / offset, seconds)',f.schedules.value,schedules(progress('schedules',c?.schedules)),schedules(c?.schedules));
   row('Schedules and pins','Schedule expiry (UTC)',f.expiry.value,expiry(progress('expires_utc_s',c?.expires_utc_s)),expiry(c?.expires_utc_s));
   if (beaconField) {
@@ -942,7 +985,7 @@ function authenticationLockApplies(node) {
   if(!node.disabled)return true;
   // Own-disabled actions retain their independent readback/feature admission.
   if(writeState!=='ready')return false;
-  return ['save-config','save-pins','save-beacon-policy','start','message-start'].includes(node.id) && !!currentConfig;
+  return ['save-config','save-pins','save-beacon-policy','start','message-minute','message-second'].includes(node.id) && !!currentConfig;
 }
 const lockedFeedback=globalThis.WsprryLockedControls?.create({eligible:authenticationLockApplies,lock:$('access-toggle')});
 function controls(connected) {
@@ -999,7 +1042,13 @@ function controls(connected) {
   if ($('native-stop')) {
     const supported = WsprryControl.supported('schedule_stop',capabilities?.schedule_stop);
     $('native-stop').disabled = !connected || !unlocked || uiBusy() || nativeStopUnknown || !supported || !operationsTarget || !consoleObservedMs || Date.now()-consoleObservedMs>15000;
-    $('native-stop-read').hidden = !nativeStopUnknown;
+    if ($('wspr-enabled')) {
+      const enabled=snapshot?.standalone?.enabled;
+      $('wspr-enabled').checked=enabled===true && !disablePending;
+      $('wspr-enabled').disabled=$('native-stop').disabled || disablePending || typeof enabled!=='boolean' ||
+        (!enabled && (!idle || !currentConfig || currentConfig.enabled!==false || writeState!=='ready' || !!messageScheduleReadback?.data.saved?.enabled));
+    }
+    $('native-stop-read').hidden = !nativeStopUnknown && !disablePending;
     $('native-stop-read').disabled = !connected || !unlocked || uiBusy() || !supported || !operationsTarget;
   }
   if (hostnameState?.pending_restart) {
@@ -1019,7 +1068,7 @@ function controls(connected) {
     'Prepare and explicitly save a message schedule. The Pico owns its recurring transmissions and validates timing and frequency.';
   if (savedProgress) {
     $('initial-config').disabled = uiBusy() || !idle || writeState !== 'ready' || !savedProgress.data.complete;
-    $('apply-progress').disabled = uiBusy() || !idle || writeState !== 'ready' || !currentConfig || !['enabled','schedules','expires_utc_s'].some(key=>Object.hasOwn(savedProgress.data.fields,key));
+    $('apply-progress').disabled = uiBusy() || !idle || writeState !== 'ready' || !currentConfig || !['schedules','expires_utc_s'].some(key=>Object.hasOwn(savedProgress.data.fields,key));
     for (const domain of ['station','network']) $('apply-engineering-' + domain + '-progress').disabled = uiBusy() || !idle || writeState !== 'ready' || savedProgress.data.draft_revision === '0' || !savedProgress.data.apply_domains[domain];
     $('apply-station-progress').disabled = uiBusy() || !idle || writeState !== 'ready' || savedProgress.data.draft_revision === '0' || !savedProgress.data.station_complete || !savedProgress.data.wspr_plan?.supported || Boolean(consumerAttempt);
     $('consumer-station-settings').disabled ||= writeState !== 'ready';
@@ -1027,9 +1076,9 @@ function controls(connected) {
 
   if ($('schedule-save-help')) $('schedule-save-help').textContent = !unlocked ? '' : !online ? 'Sign in and refresh status before changing schedules.' :
     uiBusy() ? 'Waiting for the current request to finish.' : !idle ? 'Wait for inactive output and released control before saving schedules.' :
-    writeState === 'readback' ? 'Before another save, choose Review saved settings. Your checkbox edit is preserved.' :
-    writeState === 'review' ? 'Review the comparison, then choose I reviewed these settings; enable saving. Your checkbox edit is preserved.' :
-    'Save WSPR configuration stores your edits as a draft. Apply WSPR configuration makes the saved schedule active. Checking or unchecking the box alone does not change the Pico.';
+    writeState === 'readback' ? 'Before another save, choose Review saved settings. Your schedule edits are preserved.' :
+    writeState === 'review' ? 'Review the comparison, then choose I reviewed these settings; enable saving. Your schedule edits are preserved.' :
+    'Save WSPR configuration stores your edits as a draft. Apply WSPR configuration makes the saved schedule active. Use Transmit Enabled separately to permit transmission.';
   for (const id of passwordFields) setPasswordVisible(id,$(id).type === 'text');
   renderAccess(); renderSettingsRecovery();
   lockedFeedback?.update();
@@ -1060,7 +1109,6 @@ function fill(c, network = c?.wifi) {
     }
   }
   if (!engineeringNetworkDirty) clearPassword('config-password');
-  form.enabled.checked = c?.enabled ?? false;
   form.schedules.value = (c?.schedules || [{period_s:600,phase_s:0}]).map(s => `${s.period_s} / ${s.phase_s}`).join('\n');
   si5351Editor?.load(c?.si5351 ?? null,c?.pins?.i2c_pair);
   gpsEditor?.load(c?.gps ?? null);
@@ -1441,7 +1489,7 @@ $('config').onsubmit = event => { event.preventDefault(); setPasswordVisible('co
     const [period_s,phase_s] = line.split('/').map(Number); return {period_s,phase_s};
   });
   if (!currentConfig) throw new Error('Complete station commissioning before saving WSPR configuration');
-  const intended = {enabled:f.enabled.checked,schedules,expires_utc_s:f.expiry.value ? utcFieldMs(f.expiry) / 1000 : 0};
+  const intended = {schedules,expires_utc_s:f.expiry.value ? utcFieldMs(f.expiry) / 1000 : 0};
   const patch = Object.fromEntries(Object.entries(intended).filter(([key,value]) =>
     JSON.stringify(value) !== JSON.stringify(currentConfig[key] ?? (key === 'expires_utc_s' ? 0 : undefined))));
   if (!Object.keys(patch).length) { notice('WSPR configuration already matches saved settings.'); return; }
@@ -1457,6 +1505,8 @@ async function applyProgressDomain(domain) {
   currentConfig = checkedConfig(result,false); revision = result.revision;
   await refresh();
   const reconciled = await reconcileConfirmedSettings(result,target,'Saved settings applied and read back. New edits can be saved; check Transmitter status for standalone WSPR operation.');
+  // First station Apply unlocks Basic and Solar on this same boot.
+  if (reconciled && domain === 'station') await grayLineEditor?.read();
   if (reconciled && domain === 'radio') for (const unit of ['enabled','schedules','expires_utc_s','pins']) {
     const outcome = $('progress-error-settings-' + unit);
     if (outcome && !progressEdits.has(unit)) { outcome.textContent = 'Saved value applied.'; outcome.classList.toggle('error',false); }
@@ -1486,7 +1536,8 @@ $('apply-station-progress').onclick = () => action(async () => {
 });
 function checkedNativeStop(result, target) {
   const value=result.data, names=['message_enabled','output_active','owned','schema','stopped','target','wspr_enabled'];
-  if (!value || Object.keys(value).sort().join(',')!==names.join(',') || value.schema!=='schedule-stop' ||
+  if (!value || (Object.hasOwn(value,'disable_pending') && (value.disable_pending!==true || value.stopped)) ||
+      Object.keys(value).filter(key=>key!=='disable_pending').sort().join(',')!==names.join(',') || value.schema!=='schedule-stop' ||
       !value.target || Object.keys(value.target).sort().join(',')!=='boot_id,device_id,scope' ||
       value.target.scope!=='member' || value.target.device_id!==target.device_id || value.target.boot_id!==target.boot_id ||
       !['message_enabled','output_active','owned','stopped','wspr_enabled'].every(key=>typeof value[key]==='boolean') ||
@@ -1495,14 +1546,37 @@ function checkedNativeStop(result, target) {
     throw Object.assign(new Error('Native schedule stop status could not be bound to this Pico. Read current status before another action.'),{unconfirmed:true});
   return result;
 }
-if ($('native-stop')) $('native-stop').onclick=()=>{
+if ($('wspr-enabled')) $('wspr-enabled').onchange=()=>{
+  if ($('wspr-enabled').disabled) return;
+  if (!$('wspr-enabled').checked) return stopOrFinish(true);
+  const target={...operationsTarget}, expected=revision;
+  return action(async()=>{
+    const before=checkedNativeStop(await api('schedules/stop'),target);
+    if (!before.data.stopped || before.revision!==expected) {
+      requireReadback();
+      throw new Error('Read the current disabled settings before enabling WSPR.');
+    }
+    const result=await api('config/update','POST',{schema:'config-update',target:before.data.target,mode:'merge',config:{enabled:true}},expected);
+    await reconcileConfirmedSettings(result,before.data.target,'WSPR permission saved. Check Transmitter Status for output.');
+    await refresh();
+  });
+};
+if ($('native-stop')) $('native-stop').onclick=()=>stopOrFinish(false);
+function stopOrFinish(finish) {
+  clearTimeout(cwDraftTimer);
   if ($('native-stop').disabled) return;
   grayLineEditor?.cancel?.();
   const target={...operationsTarget};
   return action(async()=>{
     try {
       const before=checkedNativeStop(await api('schedules/stop'),target);
-      const stopped=checkedNativeStop(await api('schedules/stop','POST',{schema:'schedule-stop',target:before.data.target,stop:true},before.revision),target);
+      const stopped=checkedNativeStop(await api('schedules/stop','POST',{schema:'schedule-stop',target:before.data.target,stop:finish?'after_current':true},before.revision),target);
+      disablePending=finish && stopped.data.disable_pending===true;
+      if (disablePending) {
+        requireReadback();
+        $('native-stop-status').textContent='Finishing the current transmission. Future starts are blocked. Keep power on until you confirm the saved disable with Read stop status.';
+        return;
+      }
       if (!stopped.data.stopped) throw Object.assign(new Error('Native schedule stop is unconfirmed.'),{unconfirmed:true});
       nativeStopUnknown=false;requireReadback();
       $('native-stop-status').textContent='Native schedules are disabled and their output is confirmed inactive and unowned. Read saved settings before explicitly enabling a schedule again. Your entries are preserved.';
@@ -1520,7 +1594,8 @@ if ($('native-stop-read')) $('native-stop-read').onclick=()=>{
   return action(async()=>{
     const observed=checkedNativeStop(await api('schedules/stop'),target);
     nativeStopUnknown=false;requireReadback();
-    $('native-stop-status').textContent=observed.data.stopped
+    disablePending=observed.data.disable_pending===true;
+    $('native-stop-status').textContent=disablePending ? 'Disable is pending. Keep power on and read stop status again.' : observed.data.stopped
       ? 'Current native schedules are disabled and output is confirmed inactive and unowned. Your entries are preserved. Read saved settings before explicitly enabling again.'
       : 'Current native schedules or output are not confirmed stopped. Review transmitter status and explicitly stop again, or use local USB Console recovery.';
     await refresh();
@@ -1585,36 +1660,56 @@ function messageSchedulingControls() {
   const recovery=value?.state==='recovery_required';
   $('message-scheduling').hidden=!supported;
   $('message-recurrence').hidden=!recurring;
-  $('message-interval').disabled=!recurring;$('message-until').disabled=!recurring;
+  $('message-interval').disabled=!recurring;
   for (const button of $('message-recurrence').querySelectorAll?.('button')||[]) button.disabled=!recurring;
   $('message-schedule-controls').hidden=!supported || !(recurring || value?.saved || recovery || needsRead);
-  $('message-submit').textContent='Save and start schedule';
-  $('message-submit').disabled=recurring && (messageScheduleUncertain || !messageScheduleReadback?.data.writable);
+  $('message-submit').textContent='Apply CW settings';
+  $('message-submit').disabled=recurring && (messageScheduleUncertain || !value?.writable || !!value.saved?.enabled || !!currentConfig?.enabled);
   const authorized=online && !nativeStopUnknown && !(localIdentity && !localAuthenticated) && !uiBusy();
+  if ($('signal-select')) {
+    const selected=value?.selection, mode=editorMode();
+    const applied=mode==='wspr' ? selected?.wspr_applied : value?.profiles?.[mode];
+    $('signal-select').disabled=!authorized || needsRead || recovery || !applied || selected?.mode===mode || value?.pause_pending || !!cwDraftWrite;
+    $('signal-selection').textContent=needsRead || !selected ? 'Read saved settings to verify selection.' :
+      selected.mode==='wspr' && !selected.wspr_applied ? 'Signal setup required.' : 'Selected: '+selected.mode.toUpperCase();
+    $('cw-switch').hidden=!selected || selected.mode==='wspr';
+    $('wspr-switch').hidden=!$('cw-switch').hidden;
+  }
+  if ($('cw-enabled')) {
+    $('cw-enabled').checked=Boolean(value?.saved?.enabled && !value.pause_pending);
+    $('cw-enabled').disabled=!authorized || needsRead || recovery || !value?.saved || value.pause_pending ||
+      (!value.saved.enabled && (!value.writable || value.selection?.mode!==value.saved.message.mode));
+  }
   $('message-schedule-read').hidden=!needsRead;
   $('message-schedule-read').disabled=!authorized;
+  if ($('cw-restore')) $('cw-restore').hidden=!value?.drafts[$('message-mode').value] || needsRead;
   $('message-schedule-adopt').hidden=!value?.saved || needsRead;
   $('message-schedule-adopt').disabled=!authorized || !value?.saved || needsRead;
-  $('message-schedule-pause').hidden=needsRead || value?.pause_pending || !(value?.saved?.enabled || recovery);
+  $('message-schedule-pause').hidden=needsRead || value?.pause_pending || !recovery;
   $('message-schedule-pause').disabled=!authorized || needsRead || value?.pause_pending || !(value?.saved?.enabled || recovery);
-  $('message-schedule-pause').textContent=recovery?'Acknowledge interrupted schedule':'Pause schedule';
+  $('message-schedule-pause').textContent='Acknowledge interrupted schedule';
   $('message-schedule-help').hidden=needsRead || value?.pause_pending || recovery || !value?.saved?.enabled;
 }
 function describeMessageSchedule() {
   const value=messageScheduleReadback?.data;
   if (!value) return;
-  const labels={not_configured:'No saved message schedule.',paused:'Message schedule paused. To resume, review the entries, then choose Save and start schedule.',pausing:'Pause requested. The current transmission will finish before the pause is confirmed as saved. Keep the Pico powered until confirmation.',recovery_required:'Schedule needs review. Check transmitter status; once idle, choose Acknowledge interrupted schedule before saving a new enabled schedule.',waiting:'Message schedule enabled.',waiting_for_time:'Waiting for valid transmitter time.',waiting_for_transmitter:'Waiting for the transmitter to become available.',expired:'The schedule end has been reached.',restart_required:'A device restart is required before scheduling.',suspended:'Automatic transmissions are suspended.',armed:'Next scheduled transmission is armed.',running:'Scheduled message is running.',unavailable:'Saved schedule is unavailable.'};
+  const labels={not_configured:'No saved message schedule.',paused:'CW is disabled. Review the applied settings before turning on Transmit Enabled.',pausing:'Pause requested. The current transmission will finish before the pause is confirmed as saved. Keep the Pico powered until confirmation.',recovery_required:'Schedule needs review. Check transmitter status; once idle, choose Acknowledge interrupted schedule before saving a new enabled schedule.',waiting:'Message schedule enabled.',waiting_for_time:'Waiting for valid transmitter time.',waiting_for_transmitter:'Waiting for the transmitter to become available.',expired:'The schedule end has been reached.',restart_required:'A device restart is required before scheduling.',suspended:'Automatic transmissions are suspended.',armed:'Next scheduled transmission is armed.',running:'Scheduled message is running.',unavailable:'Saved schedule is unavailable.'};
   const next=value.next_start_utc_ns ? ' Next start: '+new Date(Number(BigInt(value.next_start_utc_ns)/1000000n)).toISOString().slice(0,19).replace('T',' ')+' UTC.' : '';
   $('message-schedule-status').textContent=(messageScheduleUncertain?'Previous action is unconfirmed. Read saved schedule explicitly before another save. ':'')+(labels[value.state]||WsprryMessageSchedule.blocked[value.state]||'Transmitter state: '+value.state+'.')+next+(value.last_error?' '+value.last_error.code+'.':'');
 }
 function checkedMessageSchedule(result) {
-  if (!result.revision || !WsprryMessageSchedule.valid(result.data,{device_id:localIdentity?.device_id,boot_id:snapshot?.job.boot_id})) throw new Error('Saved message schedule is unconfirmed. Your entries are preserved.');
+  if (!result.revision || result.data?.preparation_lead_ns!==capabilities.message_schedule.preparation_lead_ns || !WsprryMessageSchedule.valid(result.data,{device_id:localIdentity?.device_id,boot_id:snapshot?.job.boot_id})) throw new Error('Saved message schedule is unconfirmed. Your entries are preserved.');
   return result;
 }
 async function readMessageSchedule(explicit=false) {
   if (!messageSchedulingSupported()) return;
   try {
-    messageScheduleReadback=checkedMessageSchedule(await api('message-schedule'));
+    const next=checkedMessageSchedule(await api('message-schedule'));
+    // Queued actions pin this observation while a background read drains.
+    // Preserve that reference only for the same revision and entire validated document.
+    if (next.revision!==messageScheduleReadback?.revision ||
+        JSON.stringify(next.data)!==JSON.stringify(messageScheduleReadback.data))
+      messageScheduleReadback=next;
     if (explicit) {
       if (messageScheduleUncertain) {
         $('message-result').textContent='';
@@ -1630,29 +1725,93 @@ async function readMessageSchedule(explicit=false) {
     throw error;
   }
 }
+let cwDraftTimer, cwDraftWrite;
+function queueCwDraft() {
+  clearTimeout(cwDraftTimer);
+  const observed=messageScheduleReadback;
+  if (!observed || messageScheduleUncertain || nativeStopUnknown || !observed.data.writable ||
+      (observed.data.selection?.enabled && observed.data.selection.mode===$('message-mode').value)) return;
+  const state=messageDraftState();
+  cwDraftTimer=setTimeout(async()=>{
+    if (state!==messageDraftState() || observed!==messageScheduleReadback || uiBusy() ||
+        cwDraftWrite || nativeStopUnknown || !online || messageScheduleUncertain) return;
+    let draft;
+    try {
+      const plan=messagePlan();
+      const recurrence=cwRecurrence();
+      if (plan.duration+BigInt(capabilities.message_schedule.preparation_lead_ns)>BigInt(recurrence.repeat_minutes)*60000000000n) return;
+      draft={enabled:false,...recurrence,message:plan.body};
+    } catch { return; }
+    const mode=draft.message.mode;
+    if (JSON.stringify(observed.data.drafts[mode])===JSON.stringify(draft)) return;
+    const body={schema:'message-schedule',target:observed.data.target,draft};
+    try {
+      cwDraftWrite=api('message-schedule','PUT',body,observed.revision);
+      const result=checkedMessageSchedule(await cwDraftWrite);
+      if (observed!==messageScheduleReadback || nativeStopUnknown) return;
+      if (!result.data.drafts[mode] || JSON.stringify(result.data.saved)!==JSON.stringify(observed.data.saved))
+        throw Error();
+      messageScheduleReadback=result;
+      if (state===messageDraftState()) $('message-result').textContent='CW draft saved. Apply it before enabling transmission.';
+      else queueCwDraft();
+    } catch {
+      if (observed===messageScheduleReadback) {
+        messageScheduleUncertain=true;
+        $('message-result').textContent='CW draft unconfirmed. Read the saved schedule to check for changes.';
+        messageSchedulingControls();
+      }
+    } finally { cwDraftWrite=null; messageSchedulingControls(); }
+  },800);
+}
 async function saveMessageSchedule() {
+  clearTimeout(cwDraftTimer);
+  if (cwDraftWrite) await cwDraftWrite;
+  clearTimeout(cwDraftTimer);
   if (!messageSchedulingSupported()) throw new Error('This firmware does not support saved message schedules.');
   if (messageScheduleUncertain) throw new Error('Read the saved schedule before another save. Your entries are preserved.');
   if (!messageScheduleReadback) throw new Error('Read the saved schedule first.');
   const submittedDraft=messageDraftState();
-  const plan=messagePlan(), start=utcFieldMs($('message-start')), until=$('message-until').value?utcFieldMs($('message-until')):0;
-  const minutes=Number($('message-interval').value);
-  if (!Number.isFinite(start) || !Number.isFinite(until)) throw new Error('Choose valid UTC start and end times.');
-  if (!Number.isInteger(minutes)||minutes<1||minutes>1440) throw new Error('Use a repeat interval of 1–1440 whole minutes.');
+  const plan=messagePlan();
+  const {start_minute,start_second,repeat_minutes:minutes}=cwRecurrence();
   const lead=BigInt(capabilities.message_schedule.preparation_lead_ns);
   if (plan.duration+lead>BigInt(minutes)*60000000000n) throw new Error('The complete transmission and preparation time must fit the repeat interval. Increase the interval.');
-  if (until && (until<=start || BigInt(until-start)*1000000n<plan.duration)) throw new Error('Schedule end must allow the complete transmission to finish.');
-  const body={schema:'message-schedule',target:messageScheduleReadback.data.target,schedule:{enabled:true,first_start_utc_ns:(BigInt(start)*1000000n).toString(),period_s:minutes*60,expires_utc_s:until?Math.floor(until/1000):0,message:plan.body}};
+  const body={schema:'message-schedule',target:messageScheduleReadback.data.target,schedule:{enabled:false,start_minute,start_second,repeat_minutes:minutes,message:plan.body}};
   try {
     messageScheduleReadback=checkedMessageSchedule(await api('message-schedule','PUT',body,messageScheduleReadback.revision));
     messageBaseline=submittedDraft;
-    describeMessageSchedule();$('job-result').textContent='Message schedule saved. It continues with this page closed.';
+    appliedMessage=JSON.stringify(messageScheduleReadback.data.saved);
+    describeMessageSchedule();$('job-result').textContent='CW settings applied. Transmission remains disabled.';
   } catch(error) {
     messageScheduleUncertain=true;
     $('message-schedule-status').textContent='Schedule save is rejected or unconfirmed. Your entries are preserved. Read saved schedule before sending another save. '+error.message;
     throw error;
   } finally {messageSchedulingControls();}
 }
+if ($('cw-enabled')) $('cw-enabled').onchange=()=>{
+  const observed=messageScheduleReadback;
+  const enable=$('cw-enabled').checked;
+  describeMessageSchedule();
+  if (!observed?.data.saved || messageScheduleUncertain || nativeStopUnknown || $('cw-enabled').disabled) return;
+  if (!enable) return $('message-schedule-pause').onclick();
+  if (messageDraftState()!==messageBaseline || appliedMessage!==JSON.stringify(observed.data.saved)) {
+    $('cw-enabled').checked=false;
+    $('message-schedule-status').textContent='Review and apply your changes before enabling CW.';
+    return;
+  }
+  return action(async()=>{
+    if (observed!==messageScheduleReadback || nativeStopUnknown) return;
+    const body={schema:'message-schedule',target:observed.data.target,schedule:{...observed.data.saved,enabled:true}};
+    try {
+      messageScheduleReadback=checkedMessageSchedule(await api('message-schedule','PUT',body,observed.revision));
+      if (!messageScheduleReadback.data.saved?.enabled) throw new Error('CW enablement was not confirmed.');
+      describeMessageSchedule();
+    } catch(error) {
+      messageScheduleUncertain=true;
+      describeMessageSchedule();
+      throw error;
+    }
+  });
+};
 if ($('message-schedule-read')) $('message-schedule-read').onclick=()=>action(()=>readMessageSchedule(true));
 if ($('message-schedule-pause')) $('message-schedule-pause').onclick=()=>action(async()=>{
   if (!messageScheduleReadback || messageScheduleUncertain) throw new Error('Read saved schedule before pausing.');
@@ -1661,8 +1820,7 @@ if ($('message-schedule-pause')) $('message-schedule-pause').onclick=()=>action(
     describeMessageSchedule();
   } catch(error) {messageScheduleUncertain=true;$('message-schedule-status').textContent='Pause is rejected or unconfirmed. Read saved schedule before another action. '+error.message;throw error;}
 });
-function adoptMessageSchedule(prompt=true) {
-  const s=messageScheduleReadback?.data.saved;
+function adoptMessageSchedule(prompt=true,s=messageScheduleReadback?.data.saved) {
   if (!s || prompt && !confirm('Replace the current message draft with the saved schedule?')) return;
   const m=s.message, decimal=n=>{const x=BigInt(n),f=(x%1000000000n).toString().padStart(9,'0').replace(/0+$/,'');return String(x/1000000000n)+(f?'.'+f:'');};
   const multipliers={};
@@ -1671,17 +1829,27 @@ function adoptMessageSchedule(prompt=true) {
     if(n%d) {notice('Saved timing cannot be represented by this editor. Your draft is preserved.',true);return;}
     multipliers[field]=decimal(n/d);
   }
-  $('message-text').value=m.message;$('message-mode').value=m.mode;
+  $('message-text').value=m.message;$('message-mode').value=m.mode;displayedMessageMode=m.mode;
   const base=BigInt(m.mode==='fskcw'?m.space_frequency_nhz:m.frequency_nhz),top=BigInt(m.mode==='fskcw'?m.frequency_nhz:m.space_frequency_nhz);
   $('message-frequency').value=decimal(base);$('message-shift').value=m.mode==='qrss'?'5':decimal(top-base);
   $('message-dot').value=decimal(m.timing.dot_ns);$('message-repeats').value=m.repeat_count;$('message-gap').value=decimal(m.repeat_gap_ns);
   for (const [field,value] of Object.entries(multipliers)) $('message-'+field).value=value;
-  $('message-start').value=new Date(Number(BigInt(s.first_start_utc_ns)/1000000n)).toISOString().slice(0,19);
-  $('message-until').value=s.expires_utc_s?new Date(s.expires_utc_s*1000).toISOString().slice(0,19):'';
-  $('message-interval').value=s.period_s/60;
-  messageEdited=false;messageTextEdited=true;messageStartEdited=true;messagePreview();utcEditors.forEach(editor=>editor.sync());
+  $('message-minute').value=s.start_minute;
+  $('message-second').value=s.start_second;
+  $('message-interval').value=s.repeat_minutes;
+  messageEdited=false;messageTextEdited=true;messagePreview();utcEditors.forEach(editor=>editor.sync());
   messageBaseline=messageDraftState();
+  appliedMessage=JSON.stringify({...s,enabled:false});
+  return true;
 }
+if ($('cw-restore')) $('cw-restore').onclick=()=>{
+  const draft=messageScheduleReadback?.data.drafts[$('message-mode').value];
+  if (!draft || !confirm('Replace the displayed settings with the saved CW draft?')) return;
+  clearTimeout(cwDraftTimer);
+  adoptMessageSchedule(false,draft);
+  appliedMessage=null;
+  $('message-result').textContent='Saved CW draft restored. Apply it before enabling transmission.';
+};
 if ($('message-schedule-adopt')) $('message-schedule-adopt').onclick=()=>adoptMessageSchedule();
 
 function messageFrequencyFields() {
@@ -1747,18 +1915,14 @@ function messagePlan(timingOnly = false) {
   if (timingOnly) return {duration,events};
   return {duration,events,frequencies:frequencies.preview,body:{mode,message:text,frequency_nhz:frequencies.frequency.toString(),space_frequency_nhz:frequencies.second.toString(),timing:Object.fromEntries(Object.entries(timing).map(([k,v])=>[k,v.toString()])),repeat_count:repeat,repeat_gap_ns:repeatGap.toString(),allow_frequency_adjustment:true}};
 }
+let displayedMessageMode=$('message-mode').value;
 let messageEdited = false;
 let messageTextEdited = false;
-let messageStartEdited = false;
+
 function defaultMessageDraft() {
   const before = messageDraftState();
   const clean = before === messageBaseline;
   if (!messageTextEdited) $('message-text').value = '73 DE ' + (currentConfig?.station.callsign || 'N0CALL');
-  if (!messageStartEdited && !messageEdited) {
-    const boundary = (Math.floor(utcNowMs()/600000)+1)*600000;
-    $('message-start').value = new Date(boundary).toISOString().slice(0,19);
-    utcEditors.forEach(editor=>editor.sync());
-  }
   if (clean) messageBaseline = messageDraftState();
 }
 
@@ -1766,14 +1930,40 @@ function defaultMessageDraft() {
 // Nonempty saved messages are readback, and clearing a field is still an edit.
 function messageDraftState() {
   return JSON.stringify(['text','mode','frequency','shift','dot','repeats','gap','dash',
-    'intra','character','word','start','interval','until'].map(key=>$('message-'+key).value));
+    'intra','character','word','minute','second','interval'].map(key=>$('message-'+key).value));
 }
 let messageBaseline=messageDraftState();
 function hasUnsavedDraft() {
   return dirty || consumerSetupDirty || hostnameDraft || engineeringStationDirty ||
     engineeringNetworkDirty || messageDraftState()!==messageBaseline;
 }
+function cwRecurrence() {
+  function whole(id,low,high,label) {
+    const field=$('message-'+id), value=Number(field.value);
+    const valid=/^[0-9]+$/.test(field.value) && Number.isSafeInteger(value) && value>=low && value<=high;
+    field.setAttribute('aria-invalid',String(!valid));
+    if (!valid) throw new Error(label+' must be a whole number from '+low+' to '+high+'.');
+    return value;
+  }
+  return {start_minute:whole('minute',0,59,'Start Minute'),start_second:whole('second',0,59,'Start Second'),
+    repeat_minutes:whole('interval',1,307445734,'Repeat Interval')};
+}
+function previewCwStart() {
+  const field=$('message-next');
+  try {
+    const {start_minute,start_second,repeat_minutes}=cwRecurrence(), clock=snapshot?.standalone;
+    if (!['synchronized','holdover'].includes(clock?.clock_state) || !clock.utc_now_ns)
+      throw new Error('Waiting for Pico UTC time.');
+    const hour=3600000000000n, period=BigInt(repeat_minutes)*60000000000n;
+    const now=BigInt(clock.utc_now_ns), first=now+BigInt(capabilities.message_schedule.preparation_lead_ns);
+    let next=now-now%hour+BigInt(start_minute*60+start_second)*1000000000n;
+    if(next<first) next+=((first-next+period-1n)/period)*period;
+    if(next>=4102444800000000000n) throw new Error('Next start exceeds the Pico clock range.');
+    field.textContent='CW start preview · '+new Date(Number(next/1000000n)).toISOString().slice(0,19).replace('T',' ')+' UTC, subject to station readiness and Solar Scheduling.';
+  } catch(error) {field.textContent=error.message;}
+}
 function messagePreview() {
+  previewCwStart();
   messageFrequencyFields();
   messageSchedulingControls();
   if (!$('message-text').value) $('message-duration').textContent = 'Transmission length: not calculated.';
@@ -1789,8 +1979,48 @@ function messagePreview() {
   try { const p = messagePlan(); $('message-preview').textContent = p.frequencies + ' · ' + durationText(p.duration) + ' · ' + p.events + ' / ' + (capabilities?.execution?.max_events || 512) + ' events · ' + $('message-text').value.length + ' / 32 characters'; $('message-preview').classList.toggle('error',false); }
   catch (e) { $('message-preview').textContent = e.message; $('message-preview').classList.toggle('error',true); if (e.input) $(e.input).setAttribute('aria-invalid','true'); }
 }
-$('message-form').oninput = event => { if(event?.target === $('message-text')) messageTextEdited=true; if(event?.target === $('message-start')) messageStartEdited=true; messageEdited=true; $('message-result').textContent=''; messagePreview(); };
-$('message-mode').onchange = () => { $('message-result').textContent=''; messagePreview(); };
+for (const speed of [1,3,6]) {
+  const button=$('speed-'+speed);
+  if (button) button.onclick=()=>{
+    $('message-dot').value=speed;
+    $('message-dot').dispatchEvent(new Event('input',{bubbles:true}));
+  };
+}
+if ($('spacing-standard')) $('spacing-standard').onclick=()=>{
+  const dfcw=$('message-mode').value==='dfcw';
+  $('message-intra').value=dfcw?'0.333333':'1';
+  $('message-character').value=dfcw?'1':'3';
+  $('message-word').value=dfcw?'3':'7';
+  $('message-dot').dispatchEvent(new Event('input',{bubbles:true}));
+};
+$('message-form').oninput = event => {
+  // The select emits input before change. Leave the current draft intact until confirmation.
+  if (event?.target===$('cw-enabled') || event?.target===$('message-mode')) return;
+  queueCwDraft();
+  if (event?.target===$('message-text')) messageTextEdited=true;
+  messageEdited=true;
+  $('message-result').textContent=messageScheduleReadback?.data.selection?.enabled ? 'Local CW edits. Apply while disabled.' : '';
+  messagePreview();
+};
+$('message-mode').onchange = () => {
+  const mode=$('message-mode').value;
+  const saved=messageScheduleReadback?.data.drafts[mode] || messageScheduleReadback?.data.profiles[mode];
+  if (saved) {
+    if (!confirm('Load this modulation’s saved settings and replace the displayed edits?') ||
+        !adoptMessageSchedule(false,saved)) {
+      $('message-mode').value=displayedMessageMode;
+      return;
+    }
+    appliedMessage=null;
+    $('message-result').textContent='Review the saved profile. Apply it while disabled to select it.';
+  } else {
+    displayedMessageMode=mode;
+    messageEdited=true;
+    $('message-result').textContent='';
+    messagePreview();
+  }
+  clearTimeout(cwDraftTimer);
+};
 defaultMessageDraft();
 messagePreview();
 $('message-form').onsubmit = event => { event.preventDefault(); messageEdited=true; messagePreview(); return action(async () => {
@@ -2359,14 +2589,14 @@ $('save-beacon-policy').onclick=()=>action(async()=>{
 async function applyWsprProgress() {
   if(!savedProgress || writeState!=='ready' || !currentConfig) throw new Error('Read and review saved WSPR settings before applying.');
   const fields=savedProgress.data.fields, patch={};
-  for(const key of ['enabled','schedules','expires_utc_s']) if(Object.hasOwn(fields,key)) patch[key]=fields[key];
+  for(const key of ['schedules','expires_utc_s']) if(Object.hasOwn(fields,key)) patch[key]=fields[key];
   if(!Object.keys(patch).length) throw new Error('No saved WSPR changes to apply.');
   const before=await readApplication();
   if(before.revision!==savedProgress.revision) { requireReadback(); throw new Error('Saved WSPR settings changed. Read and review them again.'); }
   const result=await api('config/update','POST',{schema:'config-update',target:before.data.target,mode:'merge',config:patch},before.revision);
   const confirmed=await reconcileConfirmedSettings(result,before.data.target,'Saved WSPR configuration applied. Radio pin drafts are unchanged.');
   await refresh();
-  if(confirmed) for(const key of ['enabled','schedules','expires_utc_s']) {
+  if(confirmed) for(const key of ['schedules','expires_utc_s']) {
     const outcome=$('progress-error-settings-'+key);
     if(outcome && !progressEdits.has(key)) {outcome.textContent='Saved value applied.';outcome.classList.toggle('error',false);}
   }

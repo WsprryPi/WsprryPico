@@ -83,11 +83,11 @@ const evidence=[];
     assert.equal(await cdp.evaluate(`document.getElementById('job-file')`),null);
     assert.equal(await cdp.evaluate(`document.getElementById('message-interval').value`),'10');
     assert.deepEqual(await cdp.evaluate(`['message-text','message-mode','message-frequency','message-shift','message-dot','message-repeats','message-gap'].map(id=>document.getElementById(id).value)`),['73 DE AA0NT','qrss','','5','3','1','3']);
-    assert.equal(await cdp.evaluate(`Date.parse(document.getElementById('message-start').value+'Z')%600000`),0);
+    assert.equal(await cdp.evaluate(`+document.getElementById('message-minute').value`),0);
     await capture(surface+'-initial-defaults');
-    await cdp.evaluate(`globalThis.cwRequests=[];globalThis.originalApi=api;api=async(...args)=>{if(args[0]==='message-schedule'&&args[1]==='PUT')cwRequests.push(structuredClone(args[2]));return originalApi(...args);};`);
+    await cdp.evaluate(`globalThis.cwRequests=[];globalThis.originalApi=api;api=async(...args)=>{if(args[0]==='message-schedule'&&args[1]==='PUT'&&args[2].schedule)cwRequests.push(structuredClone(args[2]));return originalApi(...args);};`);
     const beforeState=await control({op:'frequency_state'});
-    async function setStart(){await cdp.evaluate(`document.getElementById('message-start').value=new Date(Number(BigInt(snapshot.standalone.utc_now_ns)/1000000n)+60000).toISOString().slice(0,19).replace('T',' ')`);}
+    async function setStart(){await cdp.evaluate(`(()=>{const t=new Date(Number(BigInt(snapshot.standalone.utc_now_ns)/1000000n)+60000);document.getElementById('message-minute').value=t.getUTCMinutes();document.getElementById('message-second').value=t.getUTCSeconds();})()`);}
     async function stop(){
       await cdp.evaluate(`(async()=>{const before=await api('schedules/stop');const result=await api('schedules/stop','POST',{schema:'schedule-stop',target:before.data.target,stop:true},before.revision);if(!result.data.stopped)throw Error('Stop unconfirmed');await readMessageSchedule(true);await refresh();})()`);
     }
@@ -98,7 +98,10 @@ const evidence=[];
     for(const mode of ['qrss','fskcw','dfcw']) {
       for(const [id,value] of Object.entries({mode,text:'A E',frequency:'14096900',shift:'5',dot:'3',dash:'3',intra:'1',character:'3',word:'7',repeats:'2',gap:'7'}))await field('message-'+id,value);
       await cdp.evaluate(`document.getElementById('message-mode').dispatchEvent(new Event('change',{bubbles:true}))`);await setStart();
-      const label=mode==='qrss'?'Carrier':mode==='fskcw'?'Space':'Dot';
+      await cdp.evaluate("document.getElementById('message-second').dispatchEvent(new Event('input',{bubbles:true}))");
+      await until(()=>cdp.evaluate("messageScheduleReadback?.data.drafts."+mode+"?.enabled===false && !cwDraftWrite"),'non-runnable draft '+mode);
+      assert.equal(await cdp.evaluate("!!messageScheduleReadback.data.saved?.enabled"),false);
+      const label=mode==='qrss' ?'Carrier':mode==='fskcw'?'Space':'Dot';
       const ax=(await cdp.send('Accessibility.getFullAXTree')).nodes.find(n=>n.role?.value==='textbox'&&n.name?.value===label+' frequency (Hz)');assert(ax,'accessible mode label');assert.match(ax.description?.value||'',/Direct RF/);
       const preview=await cdp.evaluate(`document.getElementById('message-preview').textContent`);
       assert(preview.includes(label+' 14096900 Hz'));if(mode!=='qrss')assert(preview.includes((mode==='fskcw'?'Mark':'Dash')+' 14096905 Hz'));
@@ -109,11 +112,15 @@ const evidence=[];
       await tab();assert.equal(await cdp.evaluate('document.activeElement.id'),mode==='qrss'?'message-dot':'message-shift');
       const count=await cdp.evaluate('cwRequests.length');
       await cdp.evaluate(`document.getElementById('message-submit').focus()`);
-      assert.equal(await cdp.evaluate(`document.activeElement.textContent`),'Save and start schedule');
+      assert.equal(await cdp.evaluate(`document.activeElement.textContent`),'Apply CW settings');
       await cdp.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'});
       await cdp.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
-      await until(()=>cdp.evaluate(`!busy&&cwRequests.length===${count+1}&&messageScheduleReadback?.data.saved?.enabled`),'saved '+surface+' '+mode);
-      const requests=(await cdp.evaluate('cwRequests')).slice(count);assert.equal(requests.length,1);
+      await until(()=>cdp.evaluate(`!busy&&cwRequests.length===${count+1}&&messageScheduleReadback?.data.saved?.enabled===false`),'applied disabled');
+      await until(()=>cdp.evaluate("!uiBusy()&&!document.getElementById('cw-enabled').disabled"),'enable control ready');
+      await click('cw-enabled');
+      await until(()=>cdp.evaluate('!uiBusy()'),'enable reply');
+      await until(()=>cdp.evaluate(`!busy&&cwRequests.length===${count+2}&&messageScheduleReadback?.data.saved?.enabled`),'saved '+surface+' '+mode);
+      const requests=(await cdp.evaluate('cwRequests')).slice(count);assert.equal(requests.length,2);
       const body=requests[0].schedule.message;
       assert.equal(body.frequency_nhz,mode==='fskcw'?'14096905000000000':'14096900000000000');
       assert.equal(body.space_frequency_nhz,mode==='qrss'?'0':mode==='fskcw'?'14096900000000000':'14096905000000000');
@@ -128,20 +135,42 @@ const evidence=[];
       ['dfcw','14096900000000000','14096900000000000',false],['dfcw','14096900000000000','0',false],
       ['fskcw','14096900000000000','14096905000000000',false],['fskcw','14096900000000000','14096900000000000',false],
       ['qrss','14096900000000000','18446744073709551615',true]]) {
-      const result=await cdp.evaluate(`(async()=>{const read=await api('message-schedule');const message={...cwRequests[0].schedule.message,message:'AE',repeat_count:1,mode:${JSON.stringify(mode)},frequency_nhz:${JSON.stringify(first)},space_frequency_nhz:${JSON.stringify(second)}};const schedule={...cwRequests[0].schedule,first_start_utc_ns:(BigInt(snapshot.standalone.utc_now_ns)+60000000000n).toString(),message};try{await api('message-schedule','PUT',{schema:'message-schedule',target:read.data.target,schedule},read.revision);return {accepted:true};}catch(error){return {accepted:false,error:error.message};}})()`);
+      const result=await cdp.evaluate(`(async()=>{const read=await api('message-schedule');const message={...cwRequests[0].schedule.message,message:'AE',repeat_count:1,mode:${JSON.stringify(mode)},frequency_nhz:${JSON.stringify(first)},space_frequency_nhz:${JSON.stringify(second)}};const t=new Date(Number(BigInt(snapshot.standalone.utc_now_ns)/1000000n)+60000);const schedule={...cwRequests[0].schedule,message,start_minute:t.getUTCMinutes(),start_second:t.getUTCSeconds()};try{await api('message-schedule','PUT',{schema:'message-schedule',target:read.data.target,schedule},read.revision);const applied=await api('message-schedule');await api('message-schedule','PUT',{schema:'message-schedule',target:applied.data.target,schedule:{...schedule,enabled:true}},applied.revision);return {accepted:true};}catch(error){return {accepted:false,error:error.message};}})()`);
       assert.equal(result.accepted,accepted,mode+' explicit '+first+'/'+second);
       if(accepted){const compiled=await compileNext();assert.deepEqual(compiled.events,expectedEvents(mode,BigInt(first),BigInt(second),true));await stop();}
     }
     // An unregistered resource must reject writes.
     assert.equal(await cdp.evaluate(`(async()=>{try{await api('unregistered','POST',{});return false;}catch(error){return true;}})()`),true);
     await field('message-mode','dfcw');await field('message-frequency','14096900.123456789');await field('message-shift','0.000000001');await field('message-text','AE');await field('message-repeats','1');await setStart();
-    await cdp.evaluate(`document.getElementById('message-form').requestSubmit()`);
+    await setStart();await cdp.evaluate(`document.getElementById('message-form').requestSubmit()`);
+    await until(()=>cdp.evaluate('!busy&&messageScheduleReadback?.data.saved?.enabled===false'),'applied disabled');
+    await capture(surface+'-cw-start','message-next');
+    await click('cw-enabled');
     await until(()=>cdp.evaluate(`!busy&&messageScheduleReadback?.data.saved?.enabled`),'fractional native schedule');
     const fractional=await compileNext();assert.deepEqual(fractional.events,expectedEvents('dfcw',14096900123456789n,14096900123456790n,true));evidence.push({surface,fractional});await stop();
     const count=await cdp.evaluate('cwRequests.length');
-    await field('message-shift','bad');await field('message-mode','qrss');assert.equal(await cdp.evaluate(`document.getElementById('message-shift').disabled`),true);
+    async function changeSavedMode(mode,accept) {
+      let dialog;
+      const release=cdp.on('Page.javascriptDialogOpening',async params=>{
+        dialog=params;
+        await cdp.send('Page.handleJavaScriptDialog',{accept});
+      });
+      try {
+        await field('message-mode',mode);
+        await cdp.evaluate("document.getElementById('message-mode').dispatchEvent(new Event('change',{bubbles:true}))");
+      } finally { release(); }
+      assert.match(dialog?.message||'',/Load this modulation/);
+    }
+    await field('message-shift','bad');
+    const beforeCancel=await cdp.evaluate('messageDraftState()');
+    await changeSavedMode('qrss',false);
+    assert.equal(await cdp.evaluate('messageDraftState()'),beforeCancel);
+    assert.equal(await cdp.evaluate("document.getElementById('message-mode').value"),'dfcw');
+    await capture(surface+'-cancel','message-mode');
+    await changeSavedMode('qrss',true);
+    assert.equal(await cdp.evaluate(`document.getElementById('message-shift').disabled`),true);
     assert.doesNotMatch(await cdp.evaluate(`document.getElementById('message-preview').textContent`),/Frequency shift/);
-    await field('message-mode','fskcw');assert.equal(await cdp.evaluate(`document.getElementById('message-shift').value`),'bad');
+    await changeSavedMode('fskcw',true);await field('message-shift','bad');assert.equal(await cdp.evaluate(`document.getElementById('message-shift').value`),'bad');
     await cdp.evaluate(`document.getElementById('message-form').requestSubmit()`);await until(()=>cdp.evaluate('!busy'),'invalid input');
     assert.equal(await cdp.evaluate('cwRequests.length'),count);await capture(surface+'-invalid');
     await field('message-shift','5');await field('message-frequency','14096900');
@@ -154,14 +183,20 @@ const evidence=[];
     await until(()=>cdp.evaluate(`online&&!busy&&!document.getElementById('message-settings').disabled`),'reconnected message editor');
     assert.equal(await cdp.evaluate(`JSON.stringify(['message-frequency','message-shift','message-text','message-dot','message-dash'].map(id=>document.getElementById(id).value))`),saved);
     // Restore is explicit; an uncertain committed save blocks writes until readback.
-    for(const [id,value] of Object.entries({mode:'qrss',text:'E',frequency:'14096900',interval:'20'}))await field('message-'+id,value);
+    await changeSavedMode('qrss',true);
+    for(const [id,value] of Object.entries({text:'E',frequency:'14096900',interval:'20'}))await field('message-'+id,value);
     await setStart();await cdp.evaluate(`document.getElementById('message-form').requestSubmit()`);
+    await until(()=>cdp.evaluate('!busy&&messageScheduleReadback?.data.saved?.enabled===false'),'applied disabled');
+    await click('cw-enabled');
     await until(()=>cdp.evaluate(`!busy&&messageScheduleReadback?.data.saved?.enabled`),'saved message schedule');
     await field('message-text','KEEP DRAFT');await click('refresh');await until(()=>cdp.evaluate('!busy'),'schedule refresh');
     assert.equal(await cdp.evaluate(`document.getElementById('message-text').value`),'KEEP DRAFT');
     let restoreDialog;const releaseRestore=cdp.on('Page.javascriptDialogOpening',async params=>{restoreDialog=params;await cdp.send('Page.handleJavaScriptDialog',{accept:true});});
     try{await click('message-schedule-adopt');}finally{releaseRestore();}
     assert.match(restoreDialog?.message||'',/Replace the current message draft/);assert.equal(await cdp.evaluate(`document.getElementById('message-text').value`),'E');
+    assert.equal(await cdp.evaluate("document.getElementById('message-submit').disabled"),true);
+    await click('cw-enabled');
+    await until(()=>cdp.evaluate("!busy&&messageScheduleReadback?.data.saved?.enabled===false"),'disable before applying again');
     await cdp.evaluate(`{const original=api;api=async(...args)=>{const response=await original(...args);if(args[0]==='message-schedule'&&args[1]==='PUT'){api=original;throw Error('Saved schedule reply lost');}return response;};document.getElementById('message-form').requestSubmit();}`);
     await until(()=>cdp.evaluate('!busy&&messageScheduleUncertain'),'unconfirmed committed schedule save');
     await click('refresh');await until(()=>cdp.evaluate('!busy'),'ordinary refresh during schedule recovery');
@@ -172,8 +207,9 @@ const evidence=[];
     await capture(surface+'-schedule-recovery','message-schedule-controls');
     await click('message-schedule-read');await until(()=>cdp.evaluate('!busy&&!messageScheduleUncertain'),'explicit schedule readback');
     assert.equal(await cdp.evaluate(`document.getElementById('message-result').textContent`),'');
-    await click('message-schedule-pause');await until(()=>cdp.evaluate(`!busy&&messageScheduleReadback?.data.saved?.enabled===false`),'confirmed schedule pause');
-    assert.match(await cdp.evaluate(`document.getElementById('message-schedule-status').textContent`),/Save and start schedule/);
+    await click('cw-enabled');await until(()=>cdp.evaluate('!busy&&messageScheduleReadback?.data.saved?.enabled'),'enable after readback');
+    await click('cw-enabled');await until(()=>cdp.evaluate(`!busy&&messageScheduleReadback?.data.saved?.enabled===false`),'confirmed schedule pause');
+    assert.match(await cdp.evaluate(`document.getElementById('message-schedule-status').textContent`),/Transmit Enabled/);
     await capture(surface+'-schedule-paused','message-schedule-controls');
     await cdp.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'dark'}]});assert.equal(await cdp.evaluate('getComputedStyle(document.documentElement).colorScheme'),'light');
     await cdp.evaluate(`document.documentElement.style.fontSize='200%'`);await capture(surface+'-text-200-percent');

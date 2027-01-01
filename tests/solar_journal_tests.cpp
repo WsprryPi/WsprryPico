@@ -37,6 +37,74 @@ struct Memory final : Flash {
         return true;
     }
 };
+void sector_progress(const SolarSettings& solar) {
+    // A migration clears legacy Signal fields but retains unrelated draft settings.
+    Memory media;
+    media.remaining = 32768;
+    Progress draft(media);
+    const auto fields =
+        wsprrypico::execution::json::parse(
+            R"({"callsign":"K1ABC","ntp_ipv4":"pool.ntp.org","wifi":{"ssid":"test","password":"private-draft"}})")
+            .value();
+    const std::string receipt(64, 'a');
+    assert(draft.load() && draft.save(fields, receipt));
+    assert(draft.stage_solar(solar, 7) && draft.discard_legacy_signal());
+    assert(!draft.solar_draft(7) && draft.fields().find("pool.ntp.org") != std::string::npos);
+    assert(draft.save(fields, receipt));
+    Journal raw(media, 0, 4096);
+    assert(raw.load_settings() && raw.data().starts_with("DRF4{"));
+    const auto json = raw.data().substr(4);
+    constexpr std::uint64_t base = 0x0102030405060708ULL;
+    const auto tail =
+        std::string("\0\x08\x07\x06\x05\x04\x03\x02\x01", 9) + SolarRecord::encode(solar).value();
+    const auto check = [&](Progress& loaded) {
+        assert(loaded.load() && loaded.solar_draft(base) && !loaded.solar_draft(base + 1));
+        assert(SolarRecord::encode(*loaded.solar_draft(base)) == SolarRecord::encode(solar));
+        assert(loaded.fields(false) == draft.fields(false) && loaded.receipt() == draft.receipt());
+        assert(loaded.fields(false).find("private-draft") != std::string::npos);
+        assert(loaded.fields().find("private-draft") == std::string::npos);
+        assert(loaded.outcomes() == draft.outcomes());
+    };
+
+    // Reproduce the previous writer without calling stage_solar on the tagged record.
+    auto old = media;
+    Journal affected(old, 0, 4096);
+    assert(affected.load_settings() && affected.append_sector("DRF4" + json + tail));
+    const auto before = old;
+    Progress recovered(old);
+    check(recovered);
+    assert(old.bytes == before.bytes && old.erases == before.erases &&
+           old.remaining == before.remaining);
+    assert(recovered.sequence() == affected.sequence());
+    assert(recovered.stage_solar(solar, base + 1));
+    assert(affected.load_settings() && affected.data().starts_with(json));
+    Progress again(old);
+    assert(again.load() && again.solar_draft(base + 1) && !again.solar_draft(base));
+
+    // New combined records use the original untagged layout, even after migration.
+    assert(draft.stage_solar(solar, base));
+    assert(raw.load_settings() && raw.data() == json + tail);
+    Progress rebooted(media);
+    check(rebooted);
+
+    // A Solar-only record can legitimately precede any ordinary draft.
+    Memory empty;
+    Progress first(empty);
+    assert(first.load() && first.stage_solar(solar, base));
+    Progress solar_only(empty);
+    assert(solar_only.load() && solar_only.solar_draft(base));
+
+    // A valid journal CRC cannot excuse malformed content or trigger rollback.
+    for (const auto& bad : {"DRF4" + json + tail.substr(0, 8), "DRF4" + json + tail.substr(0, 9),
+                            "DRF4" + json + tail + "x", "DRF4" + tail, "DRF4{}" + tail,
+                            "DRF4DRF4" + json + tail, json, std::string("DRF4")}) {
+        auto invalid = media;
+        Journal corrupt(invalid, 0, 4096);
+        assert(corrupt.load_settings() && corrupt.append_sector(bad));
+        Progress refused(invalid);
+        assert(!refused.load() && !refused.healthy() && !refused.solar_draft(base));
+    }
+}
 } // namespace
 int main() {
     SolarSettings solar;
@@ -100,6 +168,12 @@ int main() {
     }
     packed = SolarRecord::encode(solar).value();
     assert(packed.size() == 1969);
+    solar.day_message_nhz = 10140000000000000ULL;
+    solar.night_message_nhz = 14096900000000000ULL;
+    packed = SolarRecord::encode(solar).value();
+    assert(packed.size() == 1985);
+    assert(SolarRecord::decode(packed)->day_message_nhz == solar.day_message_nhz);
+    assert(SolarRecord::decode(packed)->night_message_nhz == solar.night_message_nhz);
     decoded = SolarRecord::decode(packed).value();
     for (unsigned i = 0; i < 5; ++i) {
         assert(decoded.lists[i].entered == solar.lists[i].entered);
@@ -107,6 +181,7 @@ int main() {
         for (unsigned j = 0; j < 32; ++j)
             assert(decoded.lists[i].hz[j] == 14095600 + i * 32 + j);
     }
+    sector_progress(solar);
     Memory progress_flash;
     Progress progress(progress_flash);
     const auto partial = wsprrypico::execution::json::parse(R"({"callsign":"K1ABC"})").value();

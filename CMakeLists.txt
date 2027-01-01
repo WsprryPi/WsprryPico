@@ -144,6 +144,7 @@ add_library(wsprrypico_core
     src/standalone/solar_document.cpp
     src/standalone/frequency_policy_engine.cpp
     src/standalone/storage.cpp
+    src/standalone/signal_journal.cpp
     src/history/boot_journal.cpp
     src/history/sender.cpp
     src/history/enrollment.cpp
@@ -367,6 +368,8 @@ if(WSPRRY_PICO_BUILD_TESTS)
     add_executable(usb_management_driver tests/usb_management_driver.cpp)
     target_link_libraries(usb_management_driver PRIVATE wsprrypico_core)
     target_compile_options(usb_management_driver PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+    add_test(NAME signal_migration_readback_tests COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_SOURCE_DIR}/tests/signal_migration_readback_tests.py $<TARGET_FILE:usb_management_driver>)
     add_test(NAME usb_management_vectors COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_SOURCE_DIR}/tests/usb_management_vectors.py $<TARGET_FILE:usb_management_driver>
         ${CMAKE_SOURCE_DIR}/engineering/protocol/USB-Management-v1-vectors.json)
@@ -428,7 +431,7 @@ if(WSPRRY_PICO_BUILD_TESTS)
     target_compile_options(hostname_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
     add_test(NAME hostname_tests COMMAND hostname_tests)
     add_executable(message_schedule_tests tests/message_schedule_tests.cpp)
-    target_link_libraries(message_schedule_tests PRIVATE wsprrypico_core wsprrypico_rf)
+    target_link_libraries(message_schedule_tests PRIVATE wsprrypico_rf)
     target_compile_options(message_schedule_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     add_test(NAME message_schedule_tests COMMAND message_schedule_tests)
     add_executable(response_source_tests tests/response_source_tests.cpp)
@@ -440,7 +443,7 @@ if(WSPRRY_PICO_BUILD_TESTS)
     target_compile_options(response_usb_pair_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
     add_test(NAME response_usb_pair COMMAND response_usb_pair_tests)
     add_executable(network_tests tests/network_tests.cpp)
-    target_link_libraries(network_tests PRIVATE wsprrypico_core wsprrypico_rf)
+    target_link_libraries(network_tests PRIVATE wsprrypico_rf)
     target_compile_options(network_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     add_test(NAME network_tests COMMAND network_tests)
     add_executable(management_carrier_tests tests/management_carrier_tests.cpp)
@@ -448,7 +451,7 @@ if(WSPRRY_PICO_BUILD_TESTS)
     target_compile_options(management_carrier_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
     add_test(NAME management_carrier_tests COMMAND management_carrier_tests)
     add_executable(consumer_radio_tests tests/consumer_radio_tests.cpp)
-    target_link_libraries(consumer_radio_tests PRIVATE wsprrypico_core wsprrypico_rf)
+    target_link_libraries(consumer_radio_tests PRIVATE wsprrypico_rf)
     target_compile_options(consumer_radio_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
     add_test(NAME consumer_radio_tests COMMAND consumer_radio_tests)
     add_executable(http_response_lifetime_tests tests/http_response_lifetime_tests.cpp)
@@ -747,6 +750,11 @@ if(WSPRRY_PICO_BUILD_TESTS)
     target_link_libraries(softap_api_tests PRIVATE wsprrypico_core)
     target_compile_options(softap_api_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     add_test(NAME softap_api_tests COMMAND softap_api_tests)
+    add_executable(signal_journal_tests tests/signal_journal_tests.cpp)
+    target_link_libraries(signal_journal_tests PRIVATE wsprrypico_core)
+    target_compile_options(signal_journal_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+    add_test(NAME signal_journal_tests COMMAND signal_journal_tests)
+
     add_executable(flash_layout_tests tests/flash_layout_tests.cpp)
     target_include_directories(flash_layout_tests PRIVATE src)
     target_compile_options(flash_layout_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)

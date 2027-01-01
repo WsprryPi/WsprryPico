@@ -8,7 +8,7 @@ const capabilityKeys=JSON.parse(fs.readFileSync(__dirname+'/../engineering/proto
 const scripts = process.env.WSPRRY_PICO_BROWSER_SHIPPED ? ['device-presentation.min.js','config-validation.min.js','app.min.js'] : ['locked-controls.js','submission.js','operations.js','device-presentation.js','saved-progress.js','config-validation.js','utc-datetime.js','message-schedule.js','app.js'];
 const source = scripts.map(name=>fs.readFileSync(__dirname + '/../src/network/web/'+name,'utf8')).join('\n');
 async function fixture(activeConnections = true, configured = true, localMode = false, consumerMode = false, receipt = '', organizationMode = false, options = {}) {
-    const ids = ['device-name','device-name-state','device-id','device-boot','apply-engineering-station-progress','apply-engineering-network-progress','save-engineering-network-progress','progress-engineering-station-status','progress-engineering-network-status','apply-progress','apply-station-progress','save-station-progress','save-engineering-station-progress','progress-settings-status','progress-station-status','settings-save-help','station-area','wifi-host-area','station-link','wifi-host-link','initial-config','engineering-station-form','engineering-station-settings','engineering-network-form','engineering-network-settings','hostname-review','hostname-form','hostname-settings','hostname-input','hostname-help','hostname-status','hostname-save','hostname-default','restart-status','restart-cancel','hostname-continue','saved-active-status','saved-readback-details','save-config','save-reconcile-status','saved-readback','read-saved','review-saved','login-recovery','inspect-logins','retire-login','retirement-target','retirement-status','retirement-password','local-logout','local-password-label','local-heading','local-description','consumer-identity-help','notice','local-access','local-login','local-password','local-status','restart','refresh','config','settings','wifi-off','job-settings','state','output','clock','owner','network','discovery-help','recovery','job','job-result','message-settings','message-form','message-text','message-mode','message-frequency','message-shift','message-dot','message-repeats','message-gap','message-dash','message-intra','message-character','message-word','message-preview','message-start','job-progress','pin-settings','unused-i2c-choices'];
+    const ids = ['device-name','device-name-state','device-id','device-boot','apply-engineering-station-progress','apply-engineering-network-progress','save-engineering-network-progress','progress-engineering-station-status','progress-engineering-network-status','apply-progress','apply-station-progress','save-station-progress','save-engineering-station-progress','progress-settings-status','progress-station-status','settings-save-help','station-area','wifi-host-area','station-link','wifi-host-link','initial-config','engineering-station-form','engineering-station-settings','engineering-network-form','engineering-network-settings','hostname-review','hostname-form','hostname-settings','hostname-input','hostname-help','hostname-status','hostname-save','hostname-default','restart-status','restart-cancel','hostname-continue','saved-active-status','saved-readback-details','save-config','save-reconcile-status','saved-readback','read-saved','review-saved','login-recovery','inspect-logins','retire-login','retirement-target','retirement-status','retirement-password','local-logout','local-password-label','local-heading','local-description','consumer-identity-help','notice','local-access','local-login','local-password','local-status','restart','refresh','config','settings','wifi-off','job-settings','state','output','clock','owner','network','discovery-help','recovery','job','job-result','message-settings','message-form','message-text','message-mode','message-frequency','message-shift','message-dot','message-repeats','message-gap','message-dash','message-intra','message-character','message-word','message-preview','message-minute','message-second','job-progress','pin-settings','unused-i2c-choices'];
     ids.push('hostname-link-panel','hostname-link-url','hostname-link-state','hostname-copy','hostname-copy-status');
     ids.push('setup-result-reveal','settings-recovery-access','network-save-result','station-save-result','consumer-save-recovery','setup-recovery-access','amplifier-pin-settings','radio-result-reveal','radio-pins','save-pins','pins-status','station-settings-lock','wifi-settings-lock');
     ids.push('access-toggle','access-state','access-shackle','access-close','login-submit','recovery-reveal','top','status-heading','section-menu','station-identity','radio-settings','time-calibration','advanced-scheduling','message-section','wifi-settings','pico-password-section','hostname-section','connection-section','saved-settings','device-diagnostics');
@@ -17,10 +17,11 @@ async function fixture(activeConnections = true, configured = true, localMode = 
     ids.push('wifi-advanced','device-recovery','device-reset-status','device-reset-actions','device-reset-heading','device-reset-provisioning','device-reset-full','device-reset-confirm','device-reset-operation','device-reset-consequences','device-reset-form','device-reset-one','device-reset-two','device-reset-phrase','device-reset-phrase-label','device-reset-execute','device-reset-cancel');
     ids.push('message-frequency-label','message-frequency-help','message-shift-help','message-result');
     ids.push('schedule-save-help','standalone-status','save-beacon-policy','automatic-beacon-settings');
-    ids.push('native-stop','native-stop-read','native-stop-status');
-    ids.push('public-status-note','message-duration','message-scheduling','message-recurrence','message-interval','message-until','message-submit','message-schedule-controls','message-schedule-status','message-schedule-read','message-schedule-adopt','message-schedule-pause','message-schedule-help');
+    ids.push('signal-select','signal-editor','signal-selection','cw-switch','wspr-switch','wspr-editor');
+    ids.push('cw-enabled','native-stop','native-stop-read','native-stop-status');
+    ids.push('public-status-note','message-duration','message-scheduling','message-recurrence','message-interval','message-next','message-submit','message-schedule-controls','message-schedule-status','message-schedule-read','message-schedule-adopt','message-schedule-pause','message-schedule-help');
     const elements = Object.fromEntries(ids.map(id => [id,{disabled:false,value:'',textContent:'',classList:{toggle(){}},files:[]}]));
-    elements['message-interval'].value='10';
+    elements['message-interval'].value='10';elements['message-minute'].value='0';elements['message-second'].value='5';
     elements['message-mode'].value='qrss'; // Native select initially selects its first option.
     for (const id of ['consumer-setup','consumer-network-settings','consumer-station-settings',
       'consumer-check-save','consumer-network-form','consumer-station-form','consumer-ssid',
@@ -94,7 +95,7 @@ async function fixture(activeConnections = true, configured = true, localMode = 
     for(const input of Object.values(elements.config.elements)) input.reportValidity=()=>true;
     for(const [id,names] of [['engineering-station-form',['callsign','locator','power_dbm']],['engineering-network-form',['ssid','password','ntp_ipv4']],['config',['schedules','expiry']]])
       elements[id].querySelectorAll=()=>names.map(name=>elements.config.elements[name]);
-    const context = vm.createContext({Option,URL,URLSearchParams,document:{documentElement:makeNode("html"),querySelector:()=>null,getElementById:id=>elements[id],createElement:makeNode,addEventListener(){},querySelectorAll:selector=>selector==='a[href]' ? [elements['station-link'],elements['wifi-host-link'],...navigationLinks] : ['.field-result','[aria-invalid]','#udp-logging-controls summary, #gps-settings summary'].includes(selector)?[]:[elements['station-link'],elements['wifi-host-link']]},crypto:{randomUUID:()=> (++sequence).toString(16).padStart(32,'0')},AbortSignal,Date:TestDate,setTimeout:fn=>{f.now+=2000;fn();},JSON,BigInt,Number,Error,confirm:()=>{if(f.confirmAdvance)f.now+=f.confirmAdvance;return f.confirm;},
+    const context = vm.createContext({Option,URL,URLSearchParams,document:{documentElement:makeNode("html"),querySelector:()=>null,getElementById:id=>elements[id],createElement:makeNode,addEventListener(){},querySelectorAll:selector=>selector==='a[href]' ? [elements['station-link'],elements['wifi-host-link'],...navigationLinks] : ['.field-result','[aria-invalid]','#udp-logging-controls summary, #gps-settings summary'].includes(selector)?[]:[elements['station-link'],elements['wifi-host-link']]},crypto:{randomUUID:()=> (++sequence).toString(16).padStart(32,'0')},AbortSignal,Date:TestDate,clearTimeout,setTimeout:fn=>{f.now+=2000;fn();},JSON,BigInt,Number,Error,confirm:()=>{if(f.confirmAdvance)f.now+=f.confirmAdvance;return f.confirm;},
         fetch:async (path, options) => {
             calls.push({path,options});
             if(f.expireResetRead&&path.endsWith('config')&&options.method==='GET'){f.expireResetRead=false;f.now+=16000;vm.runInContext('consoleTick()',context);}
@@ -113,14 +114,24 @@ async function fixture(activeConnections = true, configured = true, localMode = 
             else if (path.endsWith('message-schedule')||path.endsWith('message-schedule/pause')) {
                 if (options.method==='GET' && f.scheduleReadFailure) throw new Error('schedule read unavailable');
                 if (options.method==='PUT') {
-                    f.scheduleSaves=(f.scheduleSaves||0)+1;f.savedMessageSchedule=JSON.parse(options.body).schedule;
+                    const {draft,schedule,select}=JSON.parse(options.body);
+                    if (select) {
+                        (f.selections??=[]).push(select);
+                        f.savedMessageSchedule=null;
+                    } else if (draft) {
+                        assert.equal(draft.enabled,false);
+                        (f.drafts??={})[draft.message.mode]=draft;
+                    } else {
+                        f.scheduleSaves=(f.scheduleSaves||0)+1;
+                        f.savedMessageSchedule=schedule;
+                    }
                     if (f.loseScheduleSave) throw new Error('reply lost after save');
                 }
                 if (path.endsWith('/pause')) {
                     if(f.savedMessageSchedule && !f.schedulePausePending)f.savedMessageSchedule.enabled=false;
                     if(f.loseSchedulePause)throw new Error('reply lost after pause');
                 }
-                data={schema:'message-schedule',target:{scope:'member',device_id:'1'.repeat(32),boot_id:state.job.boot_id},saved:f.savedMessageSchedule||null,writable:true,state:f.scheduleState||(f.savedMessageSchedule?(f.savedMessageSchedule.enabled?'waiting':'paused'):'not_configured'),pause_pending:!!f.schedulePausePending,next_start_utc_ns:null,last_start_utc_ns:null,last_job_id:null,last_result:null,last_error:null};
+                data={schema:'message-schedule',preparation_lead_ns:'2000000000',target:{scope:'member',device_id:'1'.repeat(32),boot_id:state.job.boot_id},saved:f.savedMessageSchedule||null,selection:{mode:f.savedMessageSchedule?.message.mode||'wspr',enabled:!!f.savedMessageSchedule?.enabled,wspr_applied:true},drafts:{qrss:null,fskcw:null,dfcw:null,...f.drafts},profiles:{qrss:null,fskcw:null,dfcw:null},writable:true,state:f.scheduleState||(f.savedMessageSchedule?(f.savedMessageSchedule.enabled?'waiting':'paused'):'not_configured'),pause_pending:!!f.schedulePausePending,next_start_utc_ns:null,last_start_utc_ns:null,last_job_id:null,last_result:null,last_error:null};
             }
             else if (path.endsWith('pins')) data = {choices:{eligible_gps:[...Array(23).keys(),26,27,28],i2c_pairs:[{controller:0,sda_gp:4,scl_gp:5}]}};
             else if (path.endsWith('application')) data = f.appV2 || {
@@ -128,7 +139,7 @@ async function fixture(activeConnections = true, configured = true, localMode = 
                 station:{saved:structuredClone(config.station)},hardware:f.appHardware || {saved:config.pins || null,active:null,pending_restart:true,application_error:null},
                 recurrence:{},capabilities:{station_encoding:'wspr_type123_auto'},reboot_required:false,wspr_plan:null};
             else if (path.endsWith('wspr-plan')) data={schema:'wspr-plan',supported:true,frame_types:['type1'],frames:1,slot_separation_s:120,rationale:'Type 1',type2_ambiguous:false,alternate_callsign:null};
-            else if (path.endsWith('capabilities')) data = {...Object.fromEntries(capabilityKeys.map(key=>[key,structuredClone(currentCapabilities[key])])),...(f.operations?{operations_status:structuredClone(currentCapabilities.operations_status)}:{}),...(f.scheduleSupport?{message_schedule:{schema:'message-schedule',path:'/api/control/v1/message-schedule',pause:'/api/control/v1/message-schedule/pause',min_period_s:60,max_period_s:86400,preparation_lead_ns:'2000000000',max_storage_bytes:1984}}:{}),configuration_updates:{schema:'config-update',path:'/api/control/v1/config/update',method:'POST',modes:['merge'],max_update_bytes:2048,max_config_bytes:4096},features:{...currentCapabilities.features,restart:true},active_execution_connections:activeConnections,message_limits:{...currentCapabilities.message_limits,max_characters:32},execution:{...structuredClone(currentCapabilities.execution),maximum_arm_uncertainty_ns:'1000000',max_job_duration_ns:f.maximumDuration,max_events:f.maximumEvents}};
+            else if (path.endsWith('capabilities')) data = {...Object.fromEntries(capabilityKeys.map(key=>[key,structuredClone(currentCapabilities[key])])),...(f.operations?{operations_status:structuredClone(currentCapabilities.operations_status)}:{}),...(f.scheduleSupport?{message_schedule:{schema:'message-schedule',path:'/api/control/v1/message-schedule',pause:'/api/control/v1/message-schedule/pause',min_repeat_minutes:1,max_repeat_minutes:307445734,preparation_lead_ns:'2000000000',max_storage_bytes:1984}}:{}),configuration_updates:{schema:'config-update',path:'/api/control/v1/config/update',method:'POST',modes:['merge'],max_update_bytes:2048,max_config_bytes:4096},features:{...currentCapabilities.features,restart:true},active_execution_connections:activeConnections,message_limits:{...currentCapabilities.message_limits,max_characters:32},execution:{...structuredClone(currentCapabilities.execution),maximum_arm_uncertainty_ns:'1000000',max_job_duration_ns:f.maximumDuration,max_events:f.maximumEvents}};
             else if (path.endsWith('restart')) {
                 if (f.restartMode === 'lost') throw new Error('lost restart response');
                 if (f.restartMode === 'success') { state.job.boot_id = 'b'.repeat(32); if(f.operations) f.operations.target.boot_id=f.operations.job.boot_id=f.operations.standalone.boot_id=state.job.boot_id; }
@@ -217,13 +228,73 @@ async function fixture(activeConnections = true, configured = true, localMode = 
     f.form = elements.config.elements;
     f.configReads = () => calls.filter(c=>c.path.endsWith('config') && c.options.method==='GET').length;
     f.prepareMessage = (mode='qrss',text='E') => {
-        const values = {text,mode,frequency:'135500',shift:'5',dot:'3',repeats:'1',gap:'1',dash:'3',intra:'1',character:'3',word:'7',start:new Date(f.now+60000).toISOString().slice(0,19)};
+        const values = {text,mode,frequency:'135500',shift:'5',dot:'3',repeats:'1',gap:'1',dash:'3',intra:'1',character:'3',word:'7',minute:'0',second:'5'};
         for (const [key,value] of Object.entries(values)) elements['message-'+key].value=value;
     };
     return f;
 }
 module.exports={fixture};
 if (require.main === module) (async () => {
+    const profile=await fixture(), editor=profile.elements;
+    profile.scheduleSupport=true;
+    vm.runInContext('capabilities=null',profile.context);
+    await editor.refresh.onclick();
+    profile.prepareMessage('qrss','E');
+    await editor['message-form'].onsubmit({preventDefault(){}});
+    assert.equal(profile.savedMessageSchedule.enabled,false);
+    assert(vm.runInContext(`(()=>{
+        const current=messageScheduleReadback.data;
+        const valid=value=>WsprryMessageSchedule.valid(value);
+        const error={code:'INTERNAL_ERROR',message:'test',retryable:false};
+        return valid(current) && !valid({...current,preparation_lead_ns:undefined}) &&
+          valid({...current,last_error:{...error,detail:{stage:'prepare'}}}) &&
+          !valid({...current,last_error:{...error,detail:{unknown:true}}});
+    })()`,profile.context));
+    const modulation=editor['message-mode'];
+    function choose(mode) {
+        modulation.value=mode;
+        editor['message-form'].oninput({target:modulation});
+        modulation.onchange();
+    }
+    choose('fskcw');
+    const pendingTimers=new Map(), originalTimer=profile.context.setTimeout;
+    profile.context.setTimeout=(fn,delay)=>{
+        if (delay!==800) return originalTimer(fn,delay);
+        pendingTimers.set(1,fn);
+        return 1;
+    };
+    profile.context.clearTimeout=id=>pendingTimers.delete(id);
+    editor['message-text'].value='KEEP';
+    editor['message-form'].oninput({target:editor['message-text']});
+    const snapshotDraft=()=>vm.runInContext('[messageDraftState(),messageEdited,messageBaseline,cwDraftTimer]',profile.context);
+    const beforeCancel=snapshotDraft(), preview=editor['message-preview'].textContent;
+    profile.drafts={qrss:profile.savedMessageSchedule};
+    await editor.refresh.onclick();
+    profile.context.confirm=()=>false;
+    choose('qrss');
+    assert.equal(modulation.value,'fskcw');
+    assert.deepEqual(snapshotDraft(),beforeCancel);
+    assert.equal(pendingTimers.size,1,'Cancel retains the pending FSKCW autosave');
+    assert.equal(editor['message-preview'].textContent,preview);
+    profile.context.confirm=()=>true;
+    choose('qrss');
+    assert.equal(modulation.value,'qrss');
+    assert.equal(editor['message-text'].value,'E');
+    assert.equal(pendingTimers.size,0,'Accept discards the previous autosave');
+    editor['signal-editor'].value='wspr';
+    async function selectDuringRead() {
+        const poll=vm.runInContext('action(()=>readMessageSchedule(),{background:true})',profile.context);
+        assert.equal(editor['signal-select'].disabled,false);
+        await Promise.all([poll,editor['signal-select'].onclick()]);
+    }
+    profile.drafts={};
+    await selectDuringRead();
+    assert.equal(profile.selections,undefined);
+    assert.match(editor.notice.textContent,/Selection cancelled/);
+    await selectDuringRead();
+    assert.deepEqual(profile.selections,[{mode:'wspr',stop:false}]);
+    assert.equal(editor['signal-selection'].textContent,'Selected: WSPR');
+
     const recurrence=await fixture();recurrence.scheduleSupport=true;
     vm.runInContext('capabilities=null',recurrence.context);await recurrence.elements.refresh.onclick();
     assert.equal(recurrence.elements['message-schedule-controls'].hidden,false,'native recurring message controls remain available');
@@ -234,9 +305,13 @@ if (require.main === module) (async () => {
     assert.equal(recurrence.elements['message-schedule-adopt'].hidden,true);
     assert.equal(recurrence.elements['message-schedule-pause'].hidden,true);
     await recurrence.elements['message-form'].onsubmit({preventDefault(){}});
-    assert.equal(recurrence.scheduleSaves,1);assert.equal(recurrence.savedMessageSchedule.period_s,1200);
+    assert.equal(recurrence.savedMessageSchedule.enabled,false);
+    recurrence.elements['cw-enabled'].checked=true;
+    await recurrence.elements['cw-enabled'].onchange();
+    assert.equal(recurrence.savedMessageSchedule.enabled,true);
+    assert.equal(recurrence.scheduleSaves,2);assert.equal(recurrence.savedMessageSchedule.repeat_minutes,20);
     assert.equal(recurrence.calls.filter(c=>c.path.endsWith('jobs')).length,0);
-    assert.equal(recurrence.elements['message-schedule-pause'].hidden,false);
+    assert.equal(recurrence.elements['message-schedule-pause'].hidden,true,'ordinary disable uses the status switch');
     recurrence.elements['message-text'].value='UNSAVED';
     recurrence.elements['message-form'].oninput();await recurrence.elements.refresh.onclick();
     assert.equal(recurrence.elements['message-text'].value,'UNSAVED');
@@ -249,8 +324,8 @@ if (require.main === module) (async () => {
     recurrence.elements['message-schedule-adopt'].onclick();assert.equal(recurrence.elements['message-text'].value,'CQ CQ DE AA0NT EM18 QRSS TEST 73');
     assert.equal(recurrence.calls.length,beforeRestore,'restore changes the editor without network requests');
     recurrence.loseScheduleSave=true;await recurrence.elements['message-form'].onsubmit({preventDefault(){}});
-    assert.equal(recurrence.scheduleSaves,2);
-    await recurrence.elements['message-form'].onsubmit({preventDefault(){}});assert.equal(recurrence.scheduleSaves,2);
+    assert.equal(recurrence.scheduleSaves,3);
+    await recurrence.elements['message-form'].onsubmit({preventDefault(){}});assert.equal(recurrence.scheduleSaves,3);
     assert.match(recurrence.elements['message-schedule-status'].textContent,/unconfirmed/);
     await recurrence.elements.refresh.onclick();
     assert.equal(recurrence.elements['message-schedule-read'].hidden,false);
@@ -267,7 +342,7 @@ if (require.main === module) (async () => {
     await recurrence.elements.refresh.onclick();
     assert.equal(recurrence.elements['message-schedule-pause'].hidden,true,'already paused action is omitted');
     assert.equal(recurrence.elements['message-schedule-help'].hidden,true);
-    assert.match(recurrence.elements['message-schedule-status'].textContent,/Save and start schedule/);
+    assert.match(recurrence.elements['message-schedule-status'].textContent,/Transmit Enabled/);
     recurrence.scheduleState='recovery_required';await recurrence.elements.refresh.onclick();
     assert.equal(recurrence.elements['message-schedule-pause'].hidden,false,'recovery is actionable even for a disabled saved schedule');
     assert.equal(recurrence.elements['message-schedule-pause'].textContent,'Acknowledge interrupted schedule');
@@ -708,7 +783,7 @@ if (require.main === module) (async () => {
     numeric.form.schedules.value='2147483648 / 0';numeric.form.enabled.checked=true;numeric.form.expiry.value='2040-01-01T00:00';
     vm.runInContext("progressEdits.clear();for(const k of ['schedules','enabled','expires_utc_s'])progressEdits.set(k,1)",numeric.context);
     await vm.runInContext("saveConfigProgress('radio')",numeric.context);
-    assert.equal(numeric.context.numericFields.enabled,true);
+    assert(!Object.hasOwn(numeric.context.numericFields,'enabled'),'a draft never carries permission');
     assert.equal(numeric.context.numericFields.schedules[0].period_s,'2147483648');
     assert.equal(numeric.context.numericFields.expires_utc_s,'2208988800');
     console.log('Browser native scheduling, draft preservation, conflicts, bindings and recovery passed');

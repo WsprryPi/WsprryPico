@@ -6,6 +6,10 @@ const vm=require('node:vm');
 const assert=require('node:assert/strict');
 (async()=>{
   const f=await fixture(), e=f.elements;
+  // Explore unsaved modes before the 800 ms autosave fires. The shared
+  // fixture otherwise executes every timer synchronously, creating saved drafts.
+  const timer=f.context.setTimeout;
+  f.context.setTimeout=(fn,delay)=>delay===800 ? 1 : timer(fn,delay);
   const plan=()=>vm.runInContext('messagePlan()',f.context);
   const preview=()=>e['message-form'].oninput();
   const submit=()=>e['message-form'].onsubmit({preventDefault(){}});

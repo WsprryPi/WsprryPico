@@ -27,7 +27,7 @@ export async function checkLockedControls({evaluate,send,key,section,login,idle,
     assert.equal(await evaluate(`(()=>{const t=${tip}.getBoundingClientRect(),r=document.querySelector('[aria-describedby~="locked-control-tooltip"]').getBoundingClientRect();return Math.min(Math.abs(t.bottom-r.top),Math.abs(r.bottom-t.top))<=16})()`),true,'tooltip stays close to target, including zoom');
     assert.equal(await evaluate('document.getElementById("local-access").open'),false,'feedback never opens login');
   }
-  await evaluate(`globalThis.lockRequests=[];globalThis.lockFetch=fetch;globalThis.fetch=(url,options)=>{lockRequests.push({url:String(url),method:options?.method||'GET'});return lockFetch(url,options)};globalThis.lockValues=[document.getElementById('consumer-callsign').value,document.getElementById('config').elements.enabled.checked];`);
+  await evaluate(`globalThis.lockRequests=[];globalThis.lockFetch=fetch;globalThis.fetch=(url,options)=>{lockRequests.push({url:String(url),method:options?.method||'GET'});return lockFetch(url,options)};globalThis.lockValues=[document.getElementById('consumer-callsign').value,document.getElementById('wspr-enabled').checked];`);
   await mouse('#restart');await shown();await key('Escape');
   await section('station-identity');
   for(const selector of ['#consumer-callsign','#consumer-power']) {
@@ -113,31 +113,32 @@ export async function checkLockedControls({evaluate,send,key,section,login,idle,
   await mouse('#local-password');await send('Input.insertText',{text:'x'});
   assert.equal(await evaluate('document.getElementById("local-password").value'),'x','modal input is not intercepted by controls behind it');
   assert.equal(await visible(),false);await key('Escape');
-  assert.deepEqual(await evaluate(`[document.getElementById('consumer-callsign').value,document.getElementById('config').elements.enabled.checked]`),await evaluate('lockValues'));
+  assert.deepEqual(await evaluate(`[document.getElementById('consumer-callsign').value,document.getElementById('wspr-enabled').checked]`),await evaluate('lockValues'));
   assert.deepEqual(await evaluate('lockRequests.filter(r=>r.method!=="GET")'),[],'locked attempts send no application mutations or login requests');
   await evaluate('globalThis.fetch=lockFetch');
-  await section('radio-settings');
-  const heldSelector='input[name=enabled]';
-  const heldValue=await evaluate('document.getElementById("config").elements.enabled.checked');
+  // Exercise a local draft checkbox. Transmit Enabled now performs an immediate operator action.
+  await section('field-access');
+  const heldSelector='#field-access-enabled';
+  const heldValue=await evaluate('document.getElementById("field-access-enabled").checked');
   const held=await point(heldSelector);
   await send('Input.dispatchMouseEvent',{type:'mousePressed',...held,button:'left',clickCount:1});await shown();
   await login();
   const released=await point(heldSelector);
   await send('Input.dispatchMouseEvent',{type:'mouseReleased',...released,button:'left',clickCount:1});
-  assert.equal(await evaluate('document.getElementById("config").elements.enabled.checked'),heldValue,'unlock between down/up does not activate a previously locked gesture');
+  assert.equal(await evaluate('document.getElementById("field-access-enabled").checked'),heldValue,'unlock between down/up does not activate a previously locked gesture');
   assert.equal(await evaluate('document.querySelectorAll("[data-auth-locked-control]").length'),0,'unlock removes hit markers');
   assert.equal(await visible(),false,'unlock removes obsolete feedback');
-  await section('radio-settings');
-  const selector='input[name=enabled]';
-  const before=await evaluate('document.getElementById("config").elements.enabled.checked');
+  await section('field-access');
+  const selector='#field-access-enabled';
+  const before=await evaluate('document.getElementById("field-access-enabled").checked');
   await mouse(selector);
-  assert.equal(await evaluate('document.getElementById("config").elements.enabled.checked'),!before,'first unlocked interaction works normally');
+  assert.equal(await evaluate('document.getElementById("field-access-enabled").checked'),!before,'first unlocked interaction works normally');
   await mouse(selector); // Restore the unsaved draft.
-  await evaluate('document.querySelector("input[name=enabled]").focus()');
+  await evaluate('document.querySelector("#field-access-enabled").focus()');
   await send('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space',windowsVirtualKeyCode:32,text:' '});
   await evaluate('document.getElementById("access-toggle").click()');await idle();
   await send('Input.dispatchKeyEvent',{type:'keyUp',key:' ',code:'Space',windowsVirtualKeyCode:32});
-  assert.equal(await evaluate('document.getElementById("config").elements.enabled.checked'),before,'locking while Space is held preserves the checkbox');
+  assert.equal(await evaluate('document.getElementById("field-access-enabled").checked'),before,'locking while Space is held preserves the checkbox');
   await until(()=>evaluate('!busy && online && !!settingsLoadedBoot'),'signed-out public observations');
   await section('hostname-section');await mouse('#hostname-input');await shown();
   await section('radio-settings');assert.equal(await visible(),false,'navigation dismisses');

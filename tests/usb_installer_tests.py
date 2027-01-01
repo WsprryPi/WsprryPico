@@ -21,6 +21,7 @@ import termios
 import time
 from types import SimpleNamespace
 import unittest
+import zlib
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1071,6 +1072,27 @@ class InstallerTests(unittest.TestCase):
             installer.verify_linked_identity(tool,'firmware.uf2',manifest)
             with self.assertRaises(installer.Refusal):
                 installer.verify_linked_identity(tool,'firmware.uf2',{**manifest,'developer_variant':'normal'})
+
+    def test_normal_signal_layout_is_closed(self):
+        data = bytearray(uf2())
+        data[544:800] = b'WsprryPico USB maintenance 1 postboot verification 1'.ljust(256, b'\0')
+        data = bytes(data)
+        asset = {'path': 'WsprryPico-0.0.0-devel-pico2_w.uf2', 'bytes': len(data), 'sha256': installer.sha(data)}
+        meta = {'schema': 'wsprrypico-local-build/4', 'board': 'pico2_w', 'variant': 'normal',
+                'version': '0.0.0-devel', 'usb_update_contract': 4, 'application_end': '103da000',
+                'source': {'revision': 'a'*40, 'identity': 'a'*12, 'dirty': False, 'inputs_sha256': 'b'*64},
+                'uf2': asset}
+
+        def verify(**changes):
+            return installer.verify_local({'local-build.json': encoded({**meta, **changes}), asset['path']: data})
+
+        manifest, _ = verify()
+        self.assertEqual(installer.preserved_start(manifest), installer.SIGNAL_START)
+        for key, value in [('schema', 'wsprrypico-local-build/3'), ('schema', 'wsprrypico-local-build/5'),
+                           ('usb_update_contract', 3), ('usb_update_contract', 5), ('usb_update_contract', 4.0),
+                           ('application_end', '103ea000'), ('extra', True)]:
+            with self.subTest(key=key, value=value), self.assertRaises(installer.Refusal):
+                verify(**{key: value})
 
     def test_contract_two_inhibited_bundle_and_closed_shape(self):
         data=bytearray(uf2());tag=b'WsprryPico USB maintenance 1 postboot verification 1'
@@ -3206,6 +3228,92 @@ class ControlSnapshotTransitionTests(unittest.TestCase):
             self.capture(upgrade=True, wrong=True)
 
 
+class SignalLayoutTests(unittest.TestCase):
+    def test_all_previous_layouts(self):
+        candidate = {'update': {'application_end': '103da000'}}
+        for old in ('103ea000', '103ec000', '103ee000', '103f0000'):
+            prior = {'update': {'application_end': old}}
+            flash = bytearray([255]) * installer.FLASH_SIZE
+            record = {'initialize_history': old != '103ea000'}
+            installer.authorize_storage_migration(record, prior, candidate, flash)
+            for pos in (installer.SIGNAL_START, installer.HISTORY_START - 1):
+                flash[pos] = 0
+                with self.assertRaisesRegex(installer.Refusal, 'Signal journal area'):
+                    installer.authorize_storage_migration(record, prior, candidate, flash)
+                flash[pos] = 255
+            with self.assertRaisesRegex(installer.Refusal, 'Rollback'):
+                installer.require_storage_transition(candidate, prior)
+        installer.require_storage_transition(candidate, candidate)
+
+    def test_recovery_private_wifi_and_redacted_progress(self):
+        for size in (2048, 4096):
+            def slot(seq, fields, tail=b''):
+                data = json.dumps(dict(schema='saved-progress/3', fields=fields,
+                                       receipt='0'*64, outcomes={})).encode()
+                if size == 4096 and not tail:
+                    data = b'DRF4' + data
+                data += tail
+                block = bytearray(b'\xff'*size)
+                struct.pack_into('<8sQI', block, 0, b'WWPSTOR3' if size == 4096 else b'WWPSTOR2',
+                                 seq, len(data))
+                block[32:32+len(data)] = data
+                struct.pack_into('<I', block, size-4, zlib.crc32(block[:-4]))
+                return bytes(block)
+
+            secret = 'private-test-value'
+            wifi = dict(ssid='fixture', password=secret)
+            private = dict(ntp_ipv4='pool.ntp.org', wifi=wifi)
+            public = dict(private, wifi=dict(wifi, password=None))
+            old = slot(15, dict(private, callsign='AA0NT'), b'\0'+bytes(9) if size == 4096 else b'')
+            media = old + b'\xff'*(4096-size) + slot(14, dict(private, wifi=dict(wifi, password='older-value'))) + b'\xff'*(4096-size)
+            def check(fields, view=public):
+                installer.check_migration_append(media, old+slot(16, fields)+media[2*size:], view)
+            check(private)
+            self.assertIsNone(public['wifi']['password'])
+            for changed in ('older-value', '', None, 'different'):
+                with self.assertRaises(installer.Refusal) as refused:
+                    check(dict(private, wifi=dict(wifi, password=changed)))
+                self.assertNotIn(secret, str(refused.exception))
+            for view in (private, dict(public, wifi=None), dict(public, ntp_ipv4='changed'),
+                         dict(public, wifi=dict(ssid='other', password=None))):
+                with self.assertRaises(installer.Refusal):
+                    check(private, view)
+
+    def test_signal_projection(self):
+        saved = dict(config=dict(enabled=False, station={'callsign':'AA0NT'}, schedules=[1],
+                                 wifi={'ssid':'network'}, gps=dict(daylight='night', receiver='gps'),
+                                 gray_line={}, gpio_drive_ma=8),
+                     progress_fields=dict(callsign='AA0NT', enabled=True, gpio_drive_ma=6),
+                     frequency=14095600, message_schedule={'enabled':False}, draft_revision='5',
+                     watermark_utc_ns='900')
+        result = installer.signal_transition_v1(saved)
+        self.assertEqual(result, dict(config=dict(enabled=False, station=dict(callsign='', locator='', power_dbm=0),
+            schedules=[], expires_utc_s=0, wifi={'ssid':'network'}, gps=dict(daylight='always', receiver='gps'),
+            gpio_drive_ma=8), progress_fields=dict(gpio_drive_ma=6), frequency=None,
+            message_schedule=None, draft_revision='6', watermark_utc_ns='900'))
+        self.assertEqual(saved['config']['gps']['daylight'], 'night')
+
+    def test_verified_legacy_permissions(self):
+        for wspr in (True, False):
+            for cw in (True, False):
+                snapshot = {'config': {'config': {'enabled': wspr}},
+                            'status': {'job': {'state': 'empty', 'output_active': False, 'owner_id': None},
+                                       'standalone': {'suspended': False}},
+                            'message_schedule': {'schema': 'message-schedule', 'contract': 'Wsprry-Control/1',
+                                                 'pause_pending': False, 'state': 'paused', 'saved': {'enabled': cw}}}
+                if wspr or cw:
+                    with self.assertRaises(installer.Refusal):
+                        installer.admit_signal_transition(snapshot)
+                else:
+                    installer.admit_signal_transition(snapshot)
+                    del snapshot['message_schedule']['saved']
+                    with self.assertRaises(installer.Refusal):
+                        installer.admit_signal_transition(snapshot)
+                    del snapshot['message_schedule']
+                    with self.assertRaises(installer.Refusal):
+                        installer.admit_signal_transition(snapshot)
+
+
 class HistoryLayoutTests(unittest.TestCase):
     def test_explicit_legacy_migration_and_irreversible_boundary(self):
         prior = {'update': {'application_end': '103ec000'}}
@@ -3249,7 +3357,7 @@ class HistoryLayoutTests(unittest.TestCase):
         common = {'ordinary_update_erases_settings': False, 'whole_flash_erase_required': False,
                   'unset_frequency_transmits': False, 'first_frequency_save_enables_schedule': False,
                   'rollback': 'hold'}
-        for version, address in ((2, '103ec000'), (3, '103ea000')):
+        for version, address in ((2, '103ec000'), (3, '103ea000'), (4, '103da000')):
             installer.schema_check(dict(common, storage_contract=version, application_end=address), schema)
             with self.assertRaises(installer.Refusal):
                 installer.schema_check(dict(common, storage_contract=5-version, application_end=address), schema)

@@ -6,6 +6,7 @@
 #include "rf/pio_dma_sink.hpp"
 #include "rf/expander_selector.hpp"
 #include "standalone/frequency_policy_engine.hpp"
+#include "standalone/signal_journal.hpp"
 
 #include <tuple>
 using namespace wsprrypico;
@@ -256,6 +257,22 @@ void expander_settings() {
     REQUIRE(fixture.store.save_filters(settings));
     std::cout << "16-range aggregate journal bytes " << fixture.store.stored_bytes() << '\n';
     {
+        // Migrate the real /5 encoding without changing the legacy fixture below.
+        auto legacy = fixture.flash;
+        network_test::FixtureFlash<standalone::flash_layout::signal_size> banks;
+        standalone::SignalJournal journal(banks);
+        standalone::Store migrated(legacy);
+        migrated.signal_journal(journal);
+        REQUIRE(migrated.load() && migrated.load());
+        REQUIRE(migrated.filters() == settings);
+        REQUIRE(migrated.config() && migrated.config()->password == config.password);
+        REQUIRE(migrated.config()->ssid == config.ssid && migrated.config()->callsign.empty());
+        REQUIRE(migrated.config()->schedules.empty() && !migrated.config()->enabled);
+        REQUIRE(journal.selection() == standalone::SignalJournal::Selection{});
+        REQUIRE(migrated.save(config) && migrated.load());
+        REQUIRE(migrated.config() == config && migrated.filters() == settings);
+    }
+    {
         standalone::Scheduler active(fixture.store, fixture.service);
         network::BrowserApi observer(fixture.service,fixture.store,active,fixture.network,std::string(32,'a'),"test");
         REQUIRE(network_test::internal_command(fixture.service,"HELLO",execution::HelloBody{{"native-execution/1"}}).ok);
@@ -308,8 +325,9 @@ void expander_settings() {
     shared.si5351->synthesis.reference = rf::si5351::Reference::ExternalXa;
     profile("Shared Si5351",shared);
     standalone::MessageSchedule message;
-    message.period_s = 600;
-    message.first_start_utc_ns = 1'800'000'000'000'000'000;
+    message.repeat_minutes = 600 / 60;
+    message.start_minute = ((1'800'000'000'000'000'000) / 60000000000ULL) % 60;
+    message.start_second = ((1'800'000'000'000'000'000) / 1000000000ULL) % 60;
     message.message.job_id = std::string(32,'0');
     message.message.mode = "qrss";
     message.message.text = "E";

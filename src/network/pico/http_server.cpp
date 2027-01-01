@@ -50,6 +50,10 @@ err_t PicoHttpServer::accept(void* context, tcp_pcb* pcb, err_t err) {
         tcp_abort(pcb);
         return ERR_ABRT;
     }
+    // lwIP releases the SYN backlog credit just before this callback. Keep
+    // it charged for the task lifetime so a full server defers new SYNs
+    // instead of completing a handshake and resetting the first request.
+    tcp_backlog_delayed(pcb);
     slot->owner = &self;
     slot->pcb = pcb;
     slot->interface = interface;
@@ -77,11 +81,10 @@ err_t PicoHttpServer::receive(void* context, tcp_pcb* pcb, pbuf* packet, err_t e
     // Header maps and string growth precede HttpParser's body admission gate.
     // Check each header fragment against shared heap state, since another task
     // may have allocated since accept. Reserved body pages need no new growth.
-    if (!client.parser.headers_complete() && !execution::memory_admitted(header_workspace)) {
-        pbuf_free(packet);
-        self.close(client, false);
-        return ERR_ABRT;
-    }
+    // ERR_MEM leaves the entire pbuf with lwIP for redelivery. Do not
+    // consume bytes, grant window credit, or extend the request deadline.
+    if (!client.parser.headers_complete() && !execution::memory_admitted(header_workspace))
+        return ERR_MEM;
     std::array<std::uint8_t, output_chunk> bytes{};
     const auto total = packet->tot_len;
     std::size_t offset = 0;
@@ -124,7 +127,7 @@ err_t PicoHttpServer::sent(void* context, tcp_pcb*, u16_t count) {
 
 void PicoHttpServer::error(void* context, err_t) {
     auto& client = *static_cast<Client*>(context);
-    // lwIP already freed the PCB. ACK state, never a peer FIN/RST, proves delivery.
+    // lwIP owns PCB teardown. ACK state, never a peer FIN/RST, proves delivery.
     if (!delivered(client))
         ++client.owner->diagnostics_.incomplete_closes;
     client.owner->close(client, delivered(client), true);
@@ -141,6 +144,8 @@ bool PicoHttpServer::close(Client& client, bool success, bool freed) {
         ++diagnostics_.completed;
     const auto transaction = client.transaction;
     if (client.pcb && !freed) {
+        // For tcp_err, lwIP returns credit during PCB teardown.
+        tcp_backlog_accepted(client.pcb);
         tcp_arg(client.pcb, nullptr);
         tcp_recv(client.pcb, nullptr);
         tcp_sent(client.pcb, nullptr);

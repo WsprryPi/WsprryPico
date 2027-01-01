@@ -233,11 +233,12 @@ try {
     assert.equal(await cdp.evaluate(`document.querySelector('[name=power_dbm]').value`),'2147483648');
     assert.equal(await cdp.evaluate(`document.querySelector('[name=power_dbm]').getAttribute('aria-invalid')`),'true');
     await capture('engineering-mixed');
+    const beforeInvalidRadio=await cdp.evaluate('savedProgress.data.draft_revision');
     await field('schedules','2147483648 / 0');await field('expiry','2040-01-01T00:00');
-    await cdp.evaluate(`{const e=document.querySelector('[name=enabled]');e.checked=true;e.dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('config').requestSubmit();}`);
-    await until(()=>cdp.evaluate(`typeof busy!=="undefined" && !busy && savedProgress.data.fields.enabled===true`),'radio partial save beside overflow schedule and expiry');
-    assert.equal(await cdp.evaluate(`savedProgress.data.last_outcomes.schedules`),'invalid');
-    assert.equal(await cdp.evaluate(`savedProgress.data.last_outcomes.expires_utc_s`),'invalid');
+    await cdp.evaluate(`{document.getElementById('config').requestSubmit();}`);
+    await until(()=>cdp.evaluate(`typeof busy!=="undefined" && !busy && document.querySelector('[name=schedules]').getAttribute('aria-invalid')==='true'`),'radio draft rejects overflow schedule and expiry');
+    assert.equal(await cdp.evaluate(`document.querySelector('[name=expiry]').getAttribute('aria-invalid')`),'true');
+    assert.equal(await cdp.evaluate('savedProgress.data.draft_revision'),beforeInvalidRadio,'invalid-only edits cannot advance the saved draft');
     assert.equal(await cdp.evaluate(`currentConfig.enabled`),false);
     // Contradictory future acknowledgement is uncertain; read/review never retries.
     await field('power_dbm','3e1');await cdp.evaluate(`document.getElementById('engineering-station-form').requestSubmit()`);

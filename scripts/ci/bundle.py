@@ -26,7 +26,7 @@ PROFILES = {
     'consumer': {'target': 'WsprryPico', 'engine': 'pio-dma', 'role': 'uninhibited'},
     'inhibited-regression': {'target': 'WsprryPico-Inhibited', 'engine': 'simulator', 'role': 'inhibited'},
 }
-CURRENT_STORAGE_CONTRACTS = {APPLICATION_END: 3, 0x103ec000: 2}
+CURRENT_STORAGE_CONTRACTS = {APPLICATION_END: 4, 0x103ea000: 3, 0x103ec000: 2}
 SUPPORTED_APPLICATION_ENDS = {*CURRENT_STORAGE_CONTRACTS, 0x103ee000, 0x103f0000}
 MAX_FILE = 64 * 1024 * 1024
 SCHEMA = Path(__file__).with_name('release-manifest-2.schema.json')
@@ -53,8 +53,10 @@ def testing_metadata(source):
         'protocols': ['USB-Management/1', 'Consumer-Radio/1', 'Field-GATT/1'],
         'api': ['Wsprry-Control/1'],
         'storage': {'configuration': 1, 'saved_progress_read': [1, 2, 3],
-                    'layout': ('88 KiB reserved; application ends at 0x103ea000; E10 is SDK workaround only'
+                    'layout': ('152 KiB reserved; application ends at 0x103da000; E10 is SDK workaround only'
                                if source_application_end(source) == APPLICATION_END else
+                               '88 KiB reserved; application ends at 0x103ea000; E10 is SDK workaround only'
+                               if source_application_end(source) == 0x103ea000 else
                                '80 KiB reserved; application ends at 0x103ec000; E10 is SDK workaround only'),
                     'policy': 'Preserving update; no whole-flash erase. Downgrade preservation unqualified.'},
         'companion': {'software_tested_revision': read_json(ROOT / 'scripts/ci/inputs.json')['companion'],

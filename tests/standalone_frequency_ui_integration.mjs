@@ -9,8 +9,9 @@ await h.run(async()=>{
 
 const driver=process.argv[2], output=path.resolve(process.argv[3] || 'build/standalone-frequency-ui');
 const firstUse=process.argv[4]?.startsWith('first-use:') ? process.argv[4].slice(10) : null;
-const port=firstUse==='refusal' ? 18944 : firstUse ? 18945+['network','usb','overlay','network-backing'].indexOf(firstUse) : 18939;
-if(firstUse&&!['network','usb','overlay','network-backing','refusal'].includes(firstUse))throw Error('Unknown first-use context');
+const migrated=firstUse==='migrated';
+const port=migrated?18946:firstUse==='refusal' ? 18944 : firstUse ? 18945+['network','usb','overlay','network-backing'].indexOf(firstUse) : 18939;
+if(firstUse&&!['network','usb','overlay','network-backing','refusal','migrated'].includes(firstUse))throw Error('Unknown first-use context');
 if (!driver) throw Error('Usage: node standalone_frequency_ui_integration.mjs DRIVER [OUTPUT]');
 await mkdir(output,{recursive:true});
 let profile=await h.profile('wsprrypico-frequency-browser-');
@@ -50,8 +51,9 @@ async function capture(name){
   }
 }
 {
-  const selected=firstUse==='refusal'?'engineering':firstUse?'first-use-'+firstUse:'consumer-lan';
+  const selected=migrated?'first-use-usb':firstUse==='refusal'?'engineering':firstUse?'first-use-'+firstUse:'consumer-lan';
   fixture=await h.review(driver,18939,output,{profiles:[selected],messages:process.argv[5]==='transmission'});await fixture.ready;
+  if(migrated) await control({op:'first_use_profile',mode:'migrated'});
   const started=await h.chrome(process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--disable-background-networking',
      '--remote-debugging-port=0',`--user-data-dir=${profile}`,`--proxy-server=http://127.0.0.1:${port}`,'--proxy-bypass-list=<-loopback>','about:blank'],profile);chrome=started.browser.process;
     cdp=await h.connect(started.pages[0].webSocketDebuggerUrl,{dialogs:true});await cdp.send('Page.enable');
@@ -116,14 +118,22 @@ async function capture(name){
       await writeFile(path.join(output,'station-draft.jpg'),Buffer.from(draftShot.data,'base64'));
 
       await click('apply-station-progress');
-      await until(()=>cdp.evaluate(`!busy && consumerAttempt!==null`),'explicit station submit');
-      await control({op:'time',ms:'4000'});await control({op:'reboot'});
-      await cdp.evaluate('refresh()');
-      await login();
-      await until(()=>cdp.evaluate('localAuthenticated && online && !busy'),'post-application login');
-      await click('consumer-check-save');
-      await until(()=>cdp.evaluate(`!busy && consumerAttempt===null && !document.getElementById('standalone-frequency-adopt').hidden`),'post-application target review');
-      await click('standalone-frequency-adopt');
+      if(migrated) {
+        await until(()=>cdp.evaluate(`!busy && savedProgress.data.applied_station?.callsign==='AA0NT'`),'first station applied live');
+        assert.equal(await cdp.evaluate('consumerAttempt===null && localAuthenticated && !currentConfig.enabled'),true);
+        assert.equal((await control({op:'frequency_state'})).enabled,false);
+        assert.equal(await cdp.evaluate(`document.querySelector('[data-solar="basic"]').disabled`),false);
+        assert.match(await cdp.evaluate(`document.querySelector('#basic-wspr [role=status]').textContent`),/Showing applied settings/);
+      } else {
+        await until(()=>cdp.evaluate(`!busy && consumerAttempt!==null`),'explicit station submit');
+        await control({op:'time',ms:'4000'});await control({op:'reboot'});
+        await cdp.evaluate('refresh()');
+        await login();
+        await until(()=>cdp.evaluate('localAuthenticated && online && !busy'),'post-application login');
+        await click('consumer-check-save');
+        await until(()=>cdp.evaluate(`!busy && consumerAttempt===null && !document.getElementById('standalone-frequency-adopt').hidden`),'post-application target review');
+        await click('standalone-frequency-adopt');
+      }
       assert.equal(await cdp.evaluate(`document.getElementById('standalone-frequency-save').disabled`),false,'post-application readiness without page reload');
     } else assert.equal(original.sequence,'0','no standalone journal required for applied overlay');
     assert.equal(await cdp.evaluate(`document.getElementById('standalone-frequency').value`),'14095600');
@@ -140,6 +150,12 @@ async function capture(name){
     assert.equal(await cdp.evaluate('snapshot.job.output_active'),false);
     assert.equal((await cdp.evaluate('frequencyWrites')).length,1);
     await capture('first-save');
+    if(migrated) {
+      await until(()=>cdp.evaluate('!busy'),'first disabled dial reconciliation');
+      assert.equal(await cdp.evaluate(`document.querySelector('[data-solar="basic"]').value`),'14095600');
+      console.log('PASS migrated hardware, explicit live station Apply and first disabled WSPR dial');
+      return;
+    }
     if(process.argv[5]==='transmission') {
       await firstWsprTransmission({cdp,click,field,login,until,control,capture});
       accepted=await control({op:'frequency_state'});
@@ -190,7 +206,7 @@ async function capture(name){
   await cdp.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,nativeVirtualKeyCode:13,text:'\r'});
   await cdp.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
   await until(()=>cdp.evaluate(`!busy && document.getElementById('standalone-frequency-status').textContent.includes('Saved WSPR dial 14,095,600 Hz for future')`),'saved readback');
-  assert.equal(await cdp.evaluate(`document.getElementById('config').elements.enabled.checked`),false,'frequency save does not enable a schedule');
+  assert.equal(await cdp.evaluate(`document.getElementById('wspr-enabled').checked`),false,'frequency save does not enable a schedule');
   await field('standalone-frequency','bad');
   await click('standalone-frequency-discard');
   assert.equal(await cdp.evaluate(`document.getElementById('standalone-frequency').value`),'14095600');
@@ -220,7 +236,7 @@ async function capture(name){
   await until(()=>cdp.evaluate(`document.getElementById('standalone-frequency-status').textContent.includes('Saved WSPR dial 3,568,737')`),'save recovered draft');
   const committed=await cdp.evaluate(`(async()=>{const r=await api('standalone-frequency');return r.data;})()`);
   assert.equal(committed.frequency_hz,3568737);
-  assert.equal(await cdp.evaluate(`document.getElementById('config').elements.enabled.checked`),false);
+  assert.equal(await cdp.evaluate(`document.getElementById('wspr-enabled').checked`),false);
   await capture('recovered');
   await field('standalone-frequency','14095600');
   await cdp.evaluate(`frequencyFault='target'`); await click('standalone-frequency-save');
@@ -253,7 +269,7 @@ async function capture(name){
   const failed=await cdp.evaluate(`(async()=>{const r=await api('standalone-frequency');return r.data;})()`);
   assert.equal(failed.frequency_hz,null); assert.equal(failed.storage_healthy,false);
   assert.deepEqual(await control({op:'frequency_state'}),persistedBeforeFault,'journal retains the committed dial and sequence; the unhealthy API withholds runnable settings');
-  assert.equal(await cdp.evaluate(`document.getElementById('config').elements.enabled.checked`),false);
+  assert.equal(await cdp.evaluate(`document.getElementById('wspr-enabled').checked`),false);
   await capture('storage-fault');
   const writes=await cdp.evaluate('frequencyWrites');
   assert.equal(writes[0].frequency_hz,14095600);

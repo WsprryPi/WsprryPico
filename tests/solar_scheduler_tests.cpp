@@ -11,8 +11,11 @@ constexpr std::uint64_t ns = 1000000000ULL;
 struct Trace final : execution::RfEngine {
     DryRunEngine dry;
     std::vector<unsigned> jobs;
+    std::optional<std::uint64_t> mark;
     execution::PrepareResult prepare(const execution::Job& job) override {
         jobs.push_back(job.native_frame ? job.native_frame->dial_hz : 0);
+        for (const auto& event : job.events)
+            if (event.rf_on) { mark = event.frequency_nhz; break; }
         return dry.prepare(job);
     }
     bool schedules_locally() const override {
@@ -180,12 +183,17 @@ int main() {
         config.enabled = true;
         config.wspr_dial_frequency_hz = twenty;
         auto solar = settings("0 20m");
-        solar.enabled = false;
+        solar.enabled = start != 120;
+        solar.day = solar.night = true;
+        solar.day_message_nhz = 10140001000000000ULL;
+        solar.night_message_nhz = 10140002000000000ULL;
+        f.clock.utc = (1799971200ULL + (start == 121 ? 1080 : 480) * 60 - start) * ns;
         assert(f.store.save(config) && f.store.apply_solar(solar));
         MessageSchedule keyed;
         keyed.enabled = true;
-        keyed.first_start_utc_ns = f.clock.utc + start * ns;
-        keyed.period_s = 600;
+        keyed.start_minute = ((f.clock.utc + start * ns) / 60000000000ULL) % 60;
+        keyed.start_second = ((f.clock.utc + start * ns) / 1000000000ULL) % 60;
+        keyed.repeat_minutes = 600 / 60;
         auto& m = keyed.message;
         m.job_id = std::string(32, '0');
         m.mode = "qrss";
@@ -198,7 +206,14 @@ int main() {
         m.word_gap_ns = 7 * ns;
         m.repeat_count = 1;
         m.allow_frequency_adjustment = true;
+        const auto unchanged = f.flash.bytes;
+        assert(!f.store.save_message_schedule(keyed) && f.flash.bytes == unchanged);
+        config.enabled = false;
+        assert(f.store.save(config));
         assert(f.store.save_message_schedule(keyed) && f.store.load());
+        config.enabled = true;
+        const auto only_cw = f.flash.bytes;
+        assert(!f.store.save(config) && f.flash.bytes == only_cw);
         f.clock.now = 117 * ns;
         f.scheduler.poll();
         assert(f.store.message_in_flight());
@@ -207,9 +222,9 @@ int main() {
             f.clock.now = t * ns;
             f.scheduler.poll();
         }
-        assert(f.flash.bytes == before && f.store.wspr_watermark() == f.clock.utc + 121 * ns);
-        assert(f.store.last_message_start() == keyed.first_start_utc_ns);
-        assert(f.store.rotation().preview(solar, Period::Basic)->index == 1);
+        assert(f.flash.bytes == before && !f.store.wspr_watermark());
+        assert(f.store.last_message_start() == f.clock.utc + start * ns);
+        assert(f.store.rotation().preview(solar, Period::Basic)->index == 0);
         network_test::Fixture reboot;
         reboot.flash.bytes = before;
         assert(reboot.store.load() && reboot.scheduler.message_recovery_required());
@@ -218,10 +233,12 @@ int main() {
             f.scheduler.poll();
         }
         assert(!f.store.message_in_flight() && trace.jobs == std::vector<unsigned>{0});
+        assert(trace.mark == (start == 120 ? m.mark_frequency_nhz :
+                              start == 121 ? *solar.day_message_nhz : *solar.night_message_nhz));
         f.clock.now = 235 * ns;
         f.scheduler.poll();
-        assert((trace.jobs == std::vector<unsigned>{0, twenty}));
-        assert(f.store.load() && f.store.wspr_watermark() == f.clock.utc + 241 * ns);
+        assert((trace.jobs == std::vector<unsigned>{0}));
+        assert(f.store.load() && !f.store.wspr_watermark());
         assert(f.store.rotation().preview(solar, Period::Basic)->index == 0);
     }
 }

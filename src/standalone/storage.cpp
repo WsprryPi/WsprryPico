@@ -389,6 +389,271 @@ std::string state_record(const std::optional<Config>& config,
            ",\"message_schedule\":" + serialize_message_schedule(*schedule) + "}";
 }
 } // namespace
+namespace {
+constexpr size_t solar_prefix = 4 + 1 + 2 * 17;
+unsigned cw_index(const MessageSchedule& m) {
+    return m.message.mode == "qrss" ? 0 : m.message.mode == "fskcw" ? 1 : 2;
+}
+}
+bool Store::publish_signal(const std::optional<Config>& config,
+                           const std::optional<MessageSchedule>& message,
+                           const std::optional<SolarSettings>& solar, logging::Settings logging,
+                           const hardware::FilterSettings& filters, bool initialize, Intent intent) {
+    auto hw = config;
+    std::string station, wspr;
+    auto number = [&](uint64_t value, unsigned width) {
+        for (; width; --width, value >>= 8) wspr.push_back(static_cast<char>(value & 255));
+    };
+    if (hw) {
+        station = hw->callsign + '\0' + hw->locator + '\0';
+        number(hw->power_dbm, 1);
+        number(hw->wspr_dial_frequency_hz.value_or(0), 4);
+        number(hw->expires_utc_s, 8);
+        number(hw->schedules.size(), 1);
+        for (auto entry : hw->schedules) {
+            number(entry.period_s, 4);
+            number(entry.phase_s, 4);
+        }
+        hw->callsign.clear();
+        hw->locator.clear();
+        hw->power_dbm = 0;
+        hw->enabled = false;
+        hw->wspr_dial_frequency_hz.reset();
+        hw->expires_utc_s = 0;
+        hw->schedules.clear();
+    }
+    auto overrides = cw_overrides_;
+    if (!solar && solar_) overrides = {}; // Explicit removal of the complete Solar policy.
+    if (solar) {
+        auto shared = *solar;
+        auto& pair = overrides[static_cast<unsigned>(signal_->selection().last_cw) - 1];
+        pair = {shared.windows.morning.message_frequency_nhz.value_or(0),
+                shared.windows.evening.message_frequency_nhz.value_or(0),
+                shared.day_message_nhz.value_or(0), shared.night_message_nhz.value_or(0)};
+        shared.day_message_nhz.reset();
+        shared.night_message_nhz.reset();
+        shared.windows.morning.message_frequency_nhz.reset();
+        shared.windows.evening.message_frequency_nhz.reset();
+        auto bytes = SolarRecord::encode(shared);
+        if (!hw || !bytes || bytes->size() < solar_prefix) return false;
+        station.append(*bytes, 0, solar_prefix);
+        wspr.append(*bytes, solar_prefix);
+    }
+    auto hardware = state_record(hw, {}, logging, filters);
+    auto selection = signal_->selection();
+    auto profiles = cw_records_;
+    if (message) {
+        auto inactive = *message;
+        inactive.enabled = false;
+        profiles[cw_index(inactive)] = serialize_message_schedule(inactive);
+    }
+    using Mode = SignalJournal::Mode;
+    if (intent == Intent::ApplyWspr && config && !config->enabled && (!message || !message->enabled) &&
+        !config->callsign.empty() && !config->schedules.empty()) {
+        selection.mode = Mode::Wspr;
+        selection.applied |= 1;
+    }
+    if (intent == Intent::ApplyCw || intent == Intent::SelectCw) {
+        if (message) {
+            unsigned mode = 1 + cw_index(*message);
+            selection.last_cw = selection.mode = static_cast<Mode>(mode);
+            selection.applied |= 1u << mode;
+        } else {
+            unsigned mode = static_cast<unsigned>(selection.last_cw);
+            profiles[mode - 1].clear();
+            selection.applied &= ~(1u << mode);
+        }
+    }
+    if ((config && config->enabled && selection.mode != Mode::Wspr) ||
+        (message && message->enabled && static_cast<unsigned>(selection.mode) != 1 + cw_index(*message)))
+        return false;
+    selection.enabled = (config && config->enabled) || (message && message->enabled);
+    const auto clear = intent == Intent::ApplyCw && message && !message->enabled && (!message_ || !message_->enabled)
+                           ? cw_index(*message) : 3u;
+    std::array<std::string, 3> encoded;
+    for (unsigned i = 0; i < encoded.size(); ++i) {
+        const bool draft = i != clear && !cw_drafts_[i].empty();
+        if (profiles[i].empty() && overrides[i] == Overrides{} && !draft) continue;
+        for (unsigned k = 0; k < overrides[i].size(); ++k) {
+            // The older 16-byte header is followed by JSON, a draft separator or EOF.
+            if (k == 2) encoded[i].push_back('D');
+            auto hz = overrides[i][k];
+            for (unsigned byte = 0; byte < 8; ++byte, hz >>= 8)
+                encoded[i].push_back(static_cast<char>(hz & 255));
+        }
+        encoded[i] += profiles[i];
+        if (draft) {
+            encoded[i].push_back('\0');
+            encoded[i] += cw_drafts_[i];
+        }
+    }
+    SignalJournal::Records records{station, wspr, encoded[0], encoded[1], encoded[2], hardware};
+    if (!(initialize ? signal_->initialize(records)
+                     : signal_->commit(signal_->revision(), selection, records))) {
+        if (initialize || !signal_->policy_refused()) healthy_ = false;
+        return false;
+    }
+    if (clear < cw_drafts_.size()) cw_drafts_[clear].clear();
+    cw_records_ = std::move(profiles);
+    cw_overrides_ = overrides;
+    return true;
+}
+bool Store::load_signal() {
+    if (!signal_->load()) return false;
+    auto selection = signal_->selection();
+    auto read = [&](unsigned index, std::string& out) {
+        auto region = static_cast<SignalJournal::Region>(index);
+        out.resize(signal_->length(region));
+        size_t length = 0;
+        return signal_->read(region, {reinterpret_cast<uint8_t*>(out.data()), out.size()}, length)
+               && length == out.size();
+    };
+    std::string hardware, station, wspr;
+    if (!read(5, hardware) || !read(0, station) || !read(1, wspr) ||
+        (!hardware.empty() && !decode_state(hardware, false)) || message_) return false;
+    if (current_) {
+        auto& c = *current_;
+        auto split = station.find('\0');
+        if (split == station.npos || wspr.size() < 14 || c.enabled) return false;
+        auto end = station.find('\0', split + 1);
+        if (end == station.npos) return false;
+        c.callsign = station.substr(0, split);
+        c.locator = station.substr(split + 1, end - split - 1);
+        size_t pos = 0;
+        auto number = [&](unsigned width) {
+            uint64_t value = 0;
+            for (unsigned i = 0; i < width; ++i)
+                value |= uint64_t(static_cast<uint8_t>(wspr[pos++])) << (8 * i);
+            return value;
+        };
+        c.power_dbm = number(1);
+        if (auto dial = number(4)) c.wspr_dial_frequency_hz = dial;
+        c.expires_utc_s = number(8);
+        auto count = number(1);
+        if (count > 8 || wspr.size() < pos + 8 * count) return false;
+        for (; count; --count)
+            c.schedules.push_back({static_cast<uint32_t>(number(4)), static_cast<uint32_t>(number(4))});
+        if (++end != station.size()) {
+            if (station.size() - end != solar_prefix) return false;
+            solar_ = SolarRecord::decode(station.substr(end) + wspr.substr(pos));
+            if (!solar_) return false;
+        } else if (pos != wspr.size()) return false;
+        c.enabled = selection.enabled && selection.mode == SignalJournal::Mode::Wspr;
+        if (!parse_config(serialize_config(c)) || !validate_rf_configuration(c, filters_).empty())
+            return false;
+    } else if (!station.empty() || !wspr.empty() || (selection.applied & 1)) return false;
+    for (unsigned i = 0; i < 3; ++i) {
+        auto& bytes = cw_records_[i];
+        if (!read(i + 2, bytes)) return false;
+        auto& pair = cw_overrides_[i];
+        pair = {};
+        if (!bytes.empty()) {
+            if (bytes.size() < 16) return false;
+            auto raw = std::span(reinterpret_cast<const std::uint8_t*>(bytes.data()), 16);
+            pair = {get(raw.first(8)), get(raw.last(8))};
+            bytes.erase(0, 16);
+            if (bytes.starts_with('D')) {
+                if (bytes.size() < 17) return false;
+                raw = std::span(reinterpret_cast<const std::uint8_t*>(bytes.data() + 1), 16);
+                pair[2] = get(raw.first(8));
+                pair[3] = get(raw.last(8));
+                bytes.erase(0, 17);
+            }
+        }
+        if (solar_ && static_cast<unsigned>(selection.last_cw) == i + 1) {
+            if (pair[2]) solar_->day_message_nhz = pair[2];
+            if (pair[3]) solar_->night_message_nhz = pair[3];
+            if (pair[0]) solar_->windows.morning.message_frequency_nhz = pair[0];
+            if (pair[1]) solar_->windows.evening.message_frequency_nhz = pair[1];
+        }
+        cw_drafts_[i].clear();
+        if (auto split = bytes.find('\0'); split != std::string::npos) {
+            auto draft = bytes.substr(split + 1);
+            auto parsed = execution::json::parse(draft);
+            if (!parsed) return false;
+            auto m = parse_message_schedule(*parsed);
+            if (!m || m->enabled || cw_index(*m) != i || serialize_message_schedule(*m) != draft)
+                return false;
+            cw_drafts_[i] = std::move(draft);
+            bytes.resize(split);
+        }
+        if (bool(selection.applied & (2u << i)) != !bytes.empty()) return false;
+        if (bytes.empty()) continue;
+        auto parsed = execution::json::parse(bytes);
+        if (!parsed) return false;
+        auto m = parse_message_schedule(*parsed);
+        if (!m || m->enabled || cw_index(*m) != i) return false;
+        if (static_cast<unsigned>(selection.last_cw) == i + 1) {
+            m->enabled = selection.enabled && selection.mode == selection.last_cw;
+            message_ = std::move(m);
+        }
+    }
+    return true;
+}
+bool Store::decode_state(std::string_view state, bool migrating) {
+    const auto root = execution::json::parse(state);
+    if (!root)
+        return false;
+    if (root->get("schema")) {
+        const bool filters = root->get("filter_selector").has_value();
+        const bool expander = root->get("schema")->string() == "standalone-state/5";
+        const bool logs = expander || root->get("schema")->string() == "standalone-state/4";
+        if (expander && !filters)
+            return false;
+        if (logs) {
+            if (!execution::json::fields(*root, {"schema", "config", "message_schedule", "logging"},
+                                   {"filter_selector"}))
+                return false;
+            if (expander) {
+                if (!load_expander(*root->get("filter_selector"), filters_))
+                    return false;
+            } else if (filters) {
+                const auto selected =
+                    hardware::parse_filters(std::string(root->get("filter_selector")->raw));
+                if (!selected)
+                    return false;
+                filters_ = *selected;
+            }
+            const auto settings = *root->get("logging");
+            const auto severity = settings.get("maximum_severity");
+            if (!execution::json::fields(settings, {"enabled", "maximum_severity"}) ||
+                (settings.get("enabled")->raw != "true" &&
+                 settings.get("enabled")->raw != "false") ||
+                !severity || severity->raw.size() != 1 || severity->integer() < 0 ||
+                severity->integer() > 7 || severity->type() < '0' || severity->type() > '7')
+                return false;
+            logging_ = {settings.get("enabled")->raw == "true",
+                        static_cast<unsigned>(severity->integer())};
+        } else if (!execution::json::fields(*root, {"schema", "config", "message_schedule"}) ||
+                   root->get("schema")->string() != "standalone-state/3")
+            return false;
+        if (root->get("config")->raw != "null") {
+            current_ = parse_stored_config(std::string(root->get("config")->raw));
+            if (!current_)
+                return false;
+        }
+        if (!(current_ ? validate_rf_configuration(*current_, filters_)
+                       : hardware::validate_filters(filters_, hardware::PinPlan{}))
+                 .empty())
+            return false;
+        if (migrating && root->get("message_schedule")->raw != "null") {
+            const auto legacy = *root->get("message_schedule");
+            // Old Signal data cannot grant permission or supply a profile.
+            if (!legacy.get("enabled") || legacy.get("enabled")->raw != "false")
+                return false;
+        } else if (root->get("message_schedule")->raw != "null") {
+            message_ = parse_message_schedule(*root->get("message_schedule"));
+            if (!message_ || (!solar_ && current_ && current_->enabled && message_->enabled))
+                return false;
+        } else if (!logs)
+            return false;
+    } else {
+        current_ = parse_stored_config(std::string(state));
+        if (!current_)
+            return false;
+    }
+    return true;
+}
 bool Store::load(bool reset_recovery) {
     healthy_ = false;
     current_.reset();
@@ -403,7 +668,10 @@ bool Store::load(bool reset_recovery) {
     last_message_start_ = 0;
     if (!config_.load_settings(reset_recovery) || !cursor_.load())
         return false;
-    if (!config_.data().empty()) {
+    const bool converted = signal_ && config_.data() == "signal-layout/1";
+    if (converted) {
+        if (!load_signal()) return false;
+    } else if (!config_.data().empty()) {
         auto state = std::string_view(config_.data());
         if (config_.record_size() == 4096) {
             const auto split = state.find('\0');
@@ -414,69 +682,15 @@ bool Store::load(bool reset_recovery) {
                 return false;
             state = state.substr(0, split);
         }
-        const auto root = execution::json::parse(state);
-        if (!root)
+        if (!decode_state(state, signal_ != nullptr))
             return false;
-        if (root->get("schema")) {
-            const bool filters = root->get("filter_selector").has_value();
-            const bool expander = root->get("schema")->string() == "standalone-state/5";
-            const bool logs = expander || root->get("schema")->string() == "standalone-state/4";
-            if (expander && !filters)
-                return false;
-            if (logs) {
-                if (!execution::json::fields(*root, {"schema", "config", "message_schedule", "logging"},
-                                       {"filter_selector"}))
-                    return false;
-                if (expander) {
-                    if (!load_expander(*root->get("filter_selector"), filters_))
-                        return false;
-                } else if (filters) {
-                    const auto selected =
-                        hardware::parse_filters(std::string(root->get("filter_selector")->raw));
-                    if (!selected)
-                        return false;
-                    filters_ = *selected;
-                }
-                const auto settings = *root->get("logging");
-                const auto severity = settings.get("maximum_severity");
-                if (!execution::json::fields(settings, {"enabled", "maximum_severity"}) ||
-                    (settings.get("enabled")->raw != "true" &&
-                     settings.get("enabled")->raw != "false") ||
-                    !severity || severity->raw.size() != 1 || severity->integer() < 0 ||
-                    severity->integer() > 7 || severity->type() < '0' || severity->type() > '7')
-                    return false;
-                logging_ = {settings.get("enabled")->raw == "true",
-                            static_cast<unsigned>(severity->integer())};
-            } else if (!execution::json::fields(*root, {"schema", "config", "message_schedule"}) ||
-                       root->get("schema")->string() != "standalone-state/3")
-                return false;
-            if (root->get("config")->raw != "null") {
-                current_ = parse_stored_config(std::string(root->get("config")->raw));
-                if (!current_)
-                    return false;
-            }
-            if (!(current_ ? validate_rf_configuration(*current_, filters_)
-                           : hardware::validate_filters(filters_, hardware::PinPlan{}))
-                     .empty())
-                return false;
-            if (root->get("message_schedule")->raw != "null") {
-                message_ = parse_message_schedule(*root->get("message_schedule"));
-                if (!message_ || (!solar_ && current_ && current_->enabled && message_->enabled))
-                    return false;
-            } else if (!logs)
-                return false;
-        } else {
-            current_ = parse_stored_config(std::string(state));
-            if (!current_)
-                return false;
-        }
     }
     if (solar_ && (!current_ || (current_->enabled && solar_->lists[0].hz.empty())))
         return false;
     if (!cursor_.data().empty()) {
         const auto& value = cursor_.data();
         if (value.starts_with("WSC3")) {
-            if (!solar_ || value.size() != 29)
+            if ((!solar_ && !converted) || value.size() != 29)
                 return false;
             const auto bytes = std::span(reinterpret_cast<const std::uint8_t*>(value.data()), value.size());
             watermark_ = get(bytes.subspan(4, 8));
@@ -512,6 +726,45 @@ bool Store::load(bool reset_recovery) {
                 return false;
         }
     }
+    if (signal_ && !converted && !reset_recovery) {
+        if ((current_ && current_->enabled) || (progress_ && !progress_->discard_legacy_signal()))
+            return false;
+        if (current_) {
+            auto& c = *current_;
+            c.callsign.clear();
+            c.locator.clear();
+            c.power_dbm = 0;
+            c.schedules.clear();
+            c.expires_utc_s = 0;
+            c.wspr_dial_frequency_hz.reset();
+            c.gray_line = {};
+            if (c.gps) c.gps->daylight = hardware::GpsSettings::Daylight::Always;
+            if (!parse_config(serialize_config(c))) return false;
+        }
+        solar_.reset();
+        message_.reset();
+        cw_records_ = {};
+        cw_drafts_ = {};
+        cw_overrides_ = {};
+        if (signal_->load()) {
+            // Only a completed unpublished first generation can resume migration.
+            if (signal_->revision() != 1 || signal_->selection() != SignalJournal::Selection{})
+                return false;
+            const auto retained = current_;
+            const auto filters = filters_;
+            const auto logging = logging_;
+            if (!load_signal() || current_ != retained || filters_ != filters ||
+                logging_.enabled != logging.enabled || logging_.maximum_severity != logging.maximum_severity ||
+                message_ || solar_) return false;
+        } else if (!publish_signal(current_, {}, {}, logging_, filters_, true)) return false;
+        if (!config_.append("signal-layout/1")) return false;
+    }
+    // Retain the validated hardware plan from a mixed legacy record. Neither
+    // schedule can be admitted from conflicting saved permissions.
+    if (current_ && current_->enabled && message_ && message_->enabled) {
+        current_->enabled = false;
+        message_->enabled = false;
+    }
     if (!cursor_.data().starts_with("WSC3"))
         wspr_watermark_ = watermark_;
     healthy_ = true;
@@ -527,6 +780,21 @@ bool Store::append_settings(std::string text) {
     text += *packed;
     return config_.append_sector(std::move(text));
 }
+bool Store::can_restore_solar(const SolarSettings& settings) const {
+    if (!healthy() || !signal_ || !current_ || !solar_ || message_in_flight_ ||
+        current_->enabled || (message_ && message_->enabled) || signal_->selection().enabled)
+        return false;
+    const auto packed = SolarRecord::encode(settings);
+    return packed && packed == SolarRecord::encode(SolarSettings::migrate(*current_));
+}
+bool Store::restore_solar(const SolarSettings& settings) {
+    if (!can_restore_solar(settings) ||
+        !publish_signal(current_, message_, {}, logging_, filters_))
+        return false;
+    solar_.reset();
+    rotation_ = {};
+    return true;
+}
 bool Store::apply_solar(const SolarSettings& settings) {
     if (!healthy() || !current_ || settings.lists[0].hz.empty() || message_in_flight_)
         return false;
@@ -540,30 +808,38 @@ bool Store::apply_solar(const SolarSettings& settings) {
         return false;
     state.push_back('\0');
     state += *packed;
-    if (!config_.append_sector(std::move(state))) {
-        healthy_ = config_.workspace_refused();
+    if (signal_ ? !publish_signal(current_, message_, selected, logging_, filters_)
+                : !config_.append_sector(std::move(state))) {
+        if (!signal_) healthy_ = config_.workspace_refused();
         return false;
     }
     rotation_.applied(previous, selected);
     solar_ = std::move(selected);
     return true;
 }
-bool Store::save(const Config& config) {
+bool Store::save_config(const Config& config, Intent intent) {
     // A single-dial or legacy beacon edit cannot replace an applied Solar policy.
     if (solar_ && (!current_ || config.wspr_dial_frequency_hz != current_->wspr_dial_frequency_hz ||
                    config.gray_line != current_->gray_line ||
                    config.gps.value_or(hardware::GpsSettings{}).daylight !=
                        current_->gps.value_or(hardware::GpsSettings{}).daylight))
         return false;
+    if (signal_ && config.enabled) {
+        auto applied = config;
+        applied.enabled = current_ && current_->enabled;
+        if (!current_ || applied != *current_ || signal_->selection().mode != SignalJournal::Mode::Wspr ||
+            !(signal_->selection().applied & 1)) return false;
+    }
     const auto legacy = serialize_config(config);
     auto text = state_record(config, message_, logging_, filters_);
     if (!healthy() || !parse_config(legacy) || !fits(text.size()) ||
         !validate_rf_configuration(config, filters_).empty() ||
-        (!solar_ && config.enabled && message_ && message_->enabled))
+        (config.enabled && message_ && message_->enabled))
         return false;
     auto selected = config; // Allocate the runtime copy before the durable append.
-    if (!append_settings(std::move(text))) {
-        healthy_ = config_.workspace_refused();
+    if (signal_ ? !publish_signal(config, message_, solar_, logging_, filters_, false, intent)
+                : !append_settings(std::move(text))) {
+        if (!signal_) healthy_ = config_.workspace_refused();
         return false;
     }
     current_ = std::move(selected);
@@ -583,8 +859,9 @@ bool Store::disable_schedules() {
     auto text = state_record(config, message, logging_, filters_);
     if (!fits(text.size()))
         return false;
-    if (!append_settings(std::move(text))) {
-        healthy_ = config_.workspace_refused();
+    if (signal_ ? !publish_signal(config, message, solar_, logging_, filters_)
+                : !append_settings(std::move(text))) {
+        if (!signal_) healthy_ = config_.workspace_refused();
         return false;
     }
     current_ = std::move(config);
@@ -597,8 +874,9 @@ bool Store::save_logging(logging::Settings settings) {
     auto text = state_record(current_, message_, settings, filters_);
     if (!fits(text.size()))
         return false;
-    if (!append_settings(std::move(text))) {
-        healthy_ = config_.workspace_refused();
+    if (signal_ ? !publish_signal(current_, message_, solar_, settings, filters_)
+                : !append_settings(std::move(text))) {
+        if (!signal_) healthy_ = config_.workspace_refused();
         return false;
     }
     logging_ = settings;
@@ -607,26 +885,120 @@ bool Store::save_logging(logging::Settings settings) {
 bool Store::config_fits(const Config& config) const {
     return fits(state_record(config, message_, logging_, filters_).size());
 }
+namespace {
+constexpr std::array<std::string_view, 4> mode_names{"wspr","qrss","fskcw","dfcw"};
+}
+std::string Store::signal_selection_json() const {
+    const bool cw = message_ && message_->enabled;
+    const auto index = signal_ ? static_cast<unsigned>(signal_->selection().mode)
+                               : cw ? 1 + cw_index(*message_) : 0;
+    const bool ready = signal_ ? (signal_->selection().applied & 1) != 0
+                               : current_ && !current_->schedules.empty();
+    return "{\"mode\":" + execution::json::quote(mode_names[index]) +
+           ",\"enabled\":" + (cw || (current_ && current_->enabled) ? "true" : "false") +
+           ",\"wspr_applied\":" + (ready ? "true}" : "false}");
+}
+bool Store::can_select(std::string_view mode) const {
+    if (!signal_ || !healthy()) return false;
+    const auto it = std::find(mode_names.begin(), mode_names.end(), mode);
+    return it != mode_names.end() && (signal_->selection().applied & (1u << (it - mode_names.begin())));
+}
+bool Store::select_signal(std::string_view mode) {
+    if (!can_select(mode) || signal_->selection().enabled || message_in_flight_) return false;
+    if (mode == "wspr") return current_ && apply_wspr(*current_);
+    const auto index = std::find(mode_names.begin(), mode_names.end(), mode) - mode_names.begin() - 1;
+    const auto parsed = execution::json::parse(cw_records_[index]);
+    if (!parsed) return false;
+    auto selected = parse_message_schedule(*parsed);
+    if (!selected || selected->enabled || selected->message.mode != mode) return false;
+    // Select an applied record without clearing its independent draft.
+    if (!publish_signal(current_, selected, solar_, logging_, filters_, false, Intent::SelectCw)) return false;
+    message_ = std::move(selected);
+    restore_cw_overrides();
+    return true;
+}
+bool Store::save_cw_draft(const MessageSchedule& draft) {
+    if (!healthy() || !signal_ || draft.enabled ||
+        (message_ && message_->enabled && message_->message.mode == draft.message.mode))
+        return false;
+    auto encoded = serialize_message_schedule(draft);
+    auto parsed = execution::json::parse(encoded);
+    if (!parsed || !parse_message_schedule(*parsed)) return false;
+    auto& target = cw_drafts_[cw_index(draft)];
+    if (target == encoded) return true;
+    target.swap(encoded);
+    if (publish_signal(current_, message_, solar_, logging_, filters_)) return true;
+    target.swap(encoded);
+    return false;
+}
+std::string Store::cw_profiles_json(bool drafts) const {
+    std::string out = "{";
+    constexpr const char* keys[] = {"\"qrss\":", ",\"fskcw\":", ",\"dfcw\":"};
+    for (unsigned i = 0; i < cw_records_.size(); ++i) {
+        out += keys[i];
+        if (drafts) {
+            out += cw_drafts_[i].empty() ? "null" : cw_drafts_[i];
+        } else if (message_ && cw_index(*message_) == i) {
+            auto saved = *message_;
+            saved.enabled = false;
+            out += serialize_message_schedule(saved);
+        } else {
+            out += cw_records_[i].empty() ? "null" : cw_records_[i];
+        }
+    }
+    return out + "}";
+}
 bool Store::message_schedule_fits(const std::optional<MessageSchedule>& schedule) const {
     return fits(state_record(current_, schedule, logging_, filters_).size());
 }
 bool Store::save_message_schedule(const std::optional<MessageSchedule>& schedule) {
     if (!healthy() || !message_schedule_fits(schedule) ||
-        (!solar_ && schedule && schedule->enabled && current_ && current_->enabled))
+        (schedule && schedule->enabled && current_ && current_->enabled))
         return false;
+    // A selection refusal must not enter the flash failure path. A pause
+    // can only remove permission from the exact applied CW profile.
+    if (signal_ && schedule && current_ && current_->enabled) return false;
+    if (signal_ && message_ && message_->enabled) {
+        if (!schedule || schedule->enabled) return false;
+        auto paused = *message_;
+        paused.enabled = false;
+        if (serialize_message_schedule(paused) != serialize_message_schedule(*schedule)) return false;
+    }
     if (schedule) {
+        if (signal_ && schedule->enabled) {
+            auto applied = *schedule;
+            applied.enabled = false;
+            if (static_cast<unsigned>(signal_->selection().mode) != 1 + cw_index(applied) ||
+                serialize_message_schedule(applied) != cw_records_[cw_index(applied)]) return false;
+        }
         const auto encoded = serialize_message_schedule(*schedule);
         const auto parsed = execution::json::parse(encoded);
         if (!parsed || !parse_message_schedule(*parsed))
             return false;
     }
     auto selected = schedule;
-    if (!append_settings(state_record(current_, schedule, logging_, filters_))) {
-        healthy_ = config_.workspace_refused();
+    if (signal_ ? !publish_signal(current_, selected, solar_, logging_, filters_, false, Intent::ApplyCw)
+                : !append_settings(state_record(current_, schedule, logging_, filters_))) {
+        if (!signal_) healthy_ = config_.workspace_refused();
         return false;
     }
     message_ = std::move(selected);
+    restore_cw_overrides();
     return true;
+}
+void Store::restore_cw_overrides() {
+    if (signal_ && message_ && solar_) {
+        const auto& pair = cw_overrides_[cw_index(*message_)];
+        solar_->day_message_nhz.reset();
+        solar_->night_message_nhz.reset();
+        if (pair[2]) solar_->day_message_nhz = pair[2];
+        if (pair[3]) solar_->night_message_nhz = pair[3];
+        auto& windows = solar_->windows;
+        windows.morning.message_frequency_nhz.reset();
+        windows.evening.message_frequency_nhz.reset();
+        if (pair[0]) windows.morning.message_frequency_nhz = pair[0];
+        if (pair[1]) windows.evening.message_frequency_nhz = pair[1];
+    }
 }
 bool Store::save_filters(const hardware::FilterSettings& settings) {
     if (!healthy() ||
@@ -639,8 +1011,9 @@ bool Store::save_filters(const hardware::FilterSettings& settings) {
     auto text = state_record(current_, message_, logging_, selected);
     if (!fits(text.size()))
         return false;
-    if (!append_settings(std::move(text))) {
-        healthy_ = config_.workspace_refused();
+    if (signal_ ? !publish_signal(current_, message_, solar_, logging_, selected)
+                : !append_settings(std::move(text))) {
+        if (!signal_) healthy_ = config_.workspace_refused();
         return false;
     }
     filters_ = std::move(selected);
@@ -734,7 +1107,7 @@ bool Journal::purge_history() {
     return load();
 }
 bool Store::purge_config_history(Flash&) {
-    if (!healthy_ || !current_ || !config_.purge_history()) {
+    if (!healthy_ || !current_ || (signal_ && !signal_->purge_hardware_history()) || !config_.purge_history()) {
         healthy_ = false;
         return false;
     }

@@ -1,5 +1,5 @@
-/* The application ends at the History journal. Diagnostic writes use only [0x3f2000,0x3f3000). */
+/* The application ends at the Signal journals. Diagnostic writes use only [0x3f2000,0x3f3000). */
 MEMORY
 {
-    FLASH(rx) : ORIGIN = 0x10000000, LENGTH = 0x3ea000
+    FLASH(rx) : ORIGIN = 0x10000000, LENGTH = 0x3da000
 }

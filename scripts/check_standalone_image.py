@@ -8,13 +8,13 @@ import sys
 
 
 FLASH_ORIGIN = 0x10000000
-CURRENT_APPLICATION_END = 0x103EA000  # First byte of the History journal.
+CURRENT_APPLICATION_END = 0x103DA000  # First byte of the Signal journals.
 
 
 def validate_current_image(map_text, uf2):
     length = CURRENT_APPLICATION_END - FLASH_ORIGIN
     if not re.search(rf"^FLASH\s+{FLASH_ORIGIN:#010x}\s+{length:#010x}\s+xr$", map_text, re.M):
-        raise ValueError("Linked FLASH must end at the History journal")
+        raise ValueError("Linked FLASH must end at the Signal journals")
     validate_uf2(uf2)
 
 
@@ -44,9 +44,9 @@ def main():
     subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name("check_endpoint_image.py")),
                     str(elf)], check=True)
     map_text = pathlib.Path(str(elf) + ".map").read_text()
-    # The current History layout reserves 0x3ea000 onward. Earlier layout
+    # The current Signal layout reserves 0x3da000 onward. Earlier layout
     # boundaries remain available for historical inspection.
-    match = re.search(r"^FLASH\s+0x10000000\s+(0x003(?:ea000|ec000|ee000|f[03]000))\s+xr$", map_text, re.MULTILINE)
+    match = re.search(r"^FLASH\s+0x10000000\s+(0x003(?:da000|ea000|ec000|ee000|f[03]000))\s+xr$", map_text, re.MULTILINE)
     if not match:
         raise SystemExit("Missing BTstack, profile, standalone and boot-sector flash reservations")
     try:

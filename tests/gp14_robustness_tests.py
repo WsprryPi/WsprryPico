@@ -110,13 +110,13 @@ class CampaignTests(unittest.TestCase):
             if name == 'robustness_flash_write':
                 body = '  bl 20000300 <flash_range_erase>\n  .word\t0x003f2000\n'
             code += f'{address:08x} <{name}>:\n{body}'
-        memory = 'FLASH 0x10000000 0x003ea000 xr'
+        memory = 'FLASH 0x10000000 0x003da000 xr'
         uf2 = bytearray(512)
         struct.pack_into('<5I', uf2, 0, 0x0A324655, 0x9E5D5157, 0, 0x10000000, 256)
         struct.pack_into('<I', uf2, 508, 0x0AB16F30)
         validate_image(symbols, code, memory, bytes(uf2))
         with self.assertRaises(ValueError):
-            validate_image(symbols, code, memory.replace('3ea000', '3ec000'), bytes(uf2))
+            validate_image(symbols, code, memory.replace('3da000', '3ec000'), bytes(uf2))
         # Move the 32 KiB XIP table to straddle the first History sector.
         with self.assertRaisesRegex(ValueError, 'robustness_flash_words'):
             validate_image(symbols.replace('10001000 00008000', '103e2100 00008000'),
@@ -135,8 +135,8 @@ class CampaignTests(unittest.TestCase):
             struct.pack_into('<5I', buf, 0, 0x0A324655, 0x9E5D5157, 0, address, 256)
             struct.pack_into('<I', buf, 508, 0x0AB16F30)
             return bytes(buf)
-        validate_uf2(block(0x103E9F00))
-        for address in (0x103E9F01, 0x103EA000, 0x103EB000, 0x103EC000, 0x103F2000, 0x103F3000, 0x103F5000, 0x103FF000):
+        validate_uf2(block(0x103D9F00))
+        for address in (0x103D9F01, 0x103DA000, 0x103E9F01, 0x103EA000, 0x103EB000, 0x103EC000, 0x103F2000, 0x103F3000, 0x103F5000, 0x103FF000):
             with self.subTest(address=address), self.assertRaises(ValueError):
                 validate_uf2(block(address))
 
@@ -148,7 +148,7 @@ class CampaignTests(unittest.TestCase):
                 '  bl 20000200 <flash_range_erase>\n'
                 '  bl 20000300 <flash_range_program>\n'
                 '  .word\t0x003f2000\n')
-        memory = 'FLASH 0x10000000 0x003ea000 xr'
+        memory = 'FLASH 0x10000000 0x003da000 xr'
         uf2 = bytearray(512)
         struct.pack_into('<5I',uf2,0,0x0A324655,0x9E5D5157,0,0x10000000,256)
         struct.pack_into('<I',uf2,508,0x0AB16F30)
@@ -163,7 +163,7 @@ class CampaignTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_flash_probe(symbols,bad,memory,bytes(uf2))
         with self.assertRaises(ValueError):
-            validate_flash_probe(symbols,code,memory.replace('3ea000','3ec000'),bytes(uf2))
+            validate_flash_probe(symbols,code,memory.replace('3da000','3ec000'),bytes(uf2))
         with self.assertRaises(ValueError):
             validate_flash_probe(symbols+'20005000 00000010 T sample_override\n',code,memory,bytes(uf2))
 

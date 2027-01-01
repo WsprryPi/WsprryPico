@@ -90,8 +90,9 @@ HttpResponse BrowserApi::schedule_stop_resource(const HttpRequest& r) {
             ",\"message_enabled\":" + (message ? "true" : "false") +
             ",\"owned\":" + (activity.owned ? "true" : "false") +
             ",\"output_active\":" + (activity.output_active ? "true" : "false") +
+            (scheduler_.disable_pending() ? ",\"disable_pending\":true" : "") +
             ",\"stopped\":" +
-            (store_.healthy() && scheduler_.idle() && !wspr && !message ? "true}" : "false}"));
+            (store_.healthy() && !scheduler_.disable_pending() && scheduler_.idle() && !wspr && !message ? "true}" : "false}"));
         response.etag = revision();
         return response;
     };
@@ -110,11 +111,19 @@ HttpResponse BrowserApi::schedule_stop_resource(const HttpRequest& r) {
         return http_error(400, "invalid_json");
     const auto envelope = application::validate_envelope(*root, "schedule-stop", "stop",
         device_, service_.status().boot_id);
-    if (envelope != application::Envelope::Valid || root->get("stop")->raw != "true")
+    const bool finish = envelope == application::Envelope::Valid &&
+                        root->get("stop")->raw == "\"after_current\"";
+    if (envelope != application::Envelope::Valid || (!finish && root->get("stop")->raw != "true"))
         return http_error(envelope == application::Envelope::TargetMismatch ? 409 : 400,
                           envelope == application::Envelope::TargetMismatch ? "target_mismatch" : "invalid_schedule_stop");
-    if (pending_transaction_)
-        return http_error(409, "network_change_pending");
+    // A pending restart or network acknowledgement owns no RF permission.
+    // Leave its transaction token intact and service the safety request now.
+    if (finish) {
+        if (!scheduler_.disable_schedules())
+            return http_error(503, "schedule_disable_unconfirmed");
+        ++network_revision_;
+        return readback();
+    }
     const auto stopped = scheduler_.stop_schedules();
     const auto result = json::parse(stopped);
     if (!result || !result->get("ok") || result->get("ok")->raw != "true")
@@ -130,7 +139,10 @@ HttpResponse BrowserApi::message_schedule_resource(const HttpRequest& r) {
             ok("{\"schema\":\"message-schedule\",\"target\":" +
                application::target(device_, service_.status().boot_id) +
                ",\"writable\":" + (scheduler_.idle() && !pending_transaction_ ? "true" : "false") +
-               "," + body.substr(1));
+               ",\"preparation_lead_ns\":" + json::quote(std::to_string(scheduler_.message_lead_ns())) +
+               ",\"selection\":" + store_.signal_selection_json() +
+               ",\"profiles\":" + store_.cw_profiles_json() +
+               ",\"drafts\":" + store_.cw_profiles_json(true) + "," + body.substr(1));
         result.etag = revision();
         return result;
     };
@@ -153,13 +165,41 @@ HttpResponse BrowserApi::message_schedule_resource(const HttpRequest& r) {
     const auto root = json::parse(r.body_view());
     if (!root)
         return http_error(400, "invalid_json");
+    const bool select = !pause && root->get("select").has_value();
+    const bool draft = !pause && root->get("draft").has_value();
     const auto envelope =
-        application::validate_envelope(*root, "message-schedule", pause ? "pause" : "schedule",
+        application::validate_envelope(*root, "message-schedule", pause ? "pause" : select ? "select" : draft ? "draft" : "schedule",
                                        device_, service_.status().boot_id);
     if (envelope != application::Envelope::Valid)
         return http_error(envelope == application::Envelope::TargetMismatch ? 409 : 400,
                           envelope == application::Envelope::TargetMismatch ? "target_mismatch"
                                                                             : "invalid_resource");
+    if (select) {
+        const auto change = *root->get("select");
+        if (!json::fields(change, {"mode","stop"}) || change.get("mode")->type() != '"' ||
+            (change.get("stop")->raw != "true" && change.get("stop")->raw != "false"))
+            return http_error(400, "invalid_selection");
+        const auto mode = change.get("mode")->string();
+        if (!store_.can_select(mode) || scheduler_.message_recovery_required() ||
+            scheduler_.message_pause_pending() || scheduler_.disable_pending())
+            return http_error(409, "selection_unavailable");
+        const bool enabled = (store_.config() && store_.config()->enabled) ||
+                             (store_.message_schedule() && store_.message_schedule()->enabled);
+        if (change.get("stop")->boolean() != enabled || (!enabled && !scheduler_.idle()))
+            return http_error(409, "selection_guard_required");
+        if (enabled) {
+            const auto stopped = scheduler_.stop_schedules();
+            const auto result = json::parse(stopped);
+            if (!result || !result->get("ok") || result->get("ok")->raw != "true")
+                return http_error(503, "schedule_stop_unconfirmed");
+        }
+        if (!scheduler_.idle() || service_.activity().owned || service_.activity().output_active ||
+            !store_.select_signal(mode))
+            return http_error(503, "selection_unconfirmed");
+        scheduler_.message_saved();
+        ++network_revision_;
+        return readback();
+    }
     if (pause) {
         if (root->get("pause")->raw != "true")
             return http_error(400, "invalid_pause");
@@ -173,16 +213,18 @@ HttpResponse BrowserApi::message_schedule_resource(const HttpRequest& r) {
     }
     if (!scheduler_.idle())
         return http_error(409, "busy");
-    auto schedule = standalone::parse_message_schedule(*root->get("schedule"));
+    auto schedule = standalone::parse_message_schedule(*root->get(draft ? "draft" : "schedule"));
     if (!schedule)
         return http_error(400, "invalid_message_schedule");
-    if (!store_.solar() && schedule->enabled && store_.config() && store_.config()->enabled)
+    if (store_.signal_layout() && !draft && store_.message_schedule() && store_.message_schedule()->enabled)
+        return http_error(409, "message_schedule_enabled");
+    if ((schedule->enabled || (store_.signal_layout() && !draft)) && store_.config() && store_.config()->enabled)
         return http_error(409, "wspr_schedule_enabled");
-    if (schedule->enabled && scheduler_.message_recovery_required())
+    if ((store_.signal_layout() || schedule->enabled) && scheduler_.message_recovery_required())
         return http_error(409, "message_recovery_required");
     const auto measured = encoding::measure_message(schedule->message, service_.config().max_events,
                                                     service_.config().max_job_duration_ns);
-    const auto period = std::uint64_t{schedule->period_s} * 1'000'000'000ULL;
+    const auto period = schedule->interval_ns();
     if (!measured.error.empty() || scheduler_.message_lead_ns() > period ||
         measured.calculated_duration_ns > period - scheduler_.message_lead_ns())
         return http_error(400, "repeat_interval_too_short");
@@ -197,6 +239,15 @@ HttpResponse BrowserApi::message_schedule_resource(const HttpRequest& r) {
     if (!allowed(schedule->message.mark_frequency_nhz) ||
         (schedule->message.mode != "qrss" && !allowed(schedule->message.space_frequency_nhz)))
         return http_error(400, "frequency_not_allowed");
+    if (draft) {
+        if (schedule->enabled || !store_.signal_layout())
+            return http_error(400, "invalid_message_draft");
+        if (store_.message_schedule() && store_.message_schedule()->enabled &&
+            store_.message_schedule()->message.mode == schedule->message.mode)
+            return http_error(409, "message_schedule_enabled");
+        if (!scheduler_.save_cw_draft(*schedule)) return http_error(503, "draft_unconfirmed");
+        return readback();
+    }
     if (!store_.message_schedule_fits(schedule))
         return http_error(413, "saved_settings_too_large");
     if (!store_.save_message_schedule(schedule))
@@ -215,6 +266,16 @@ std::optional<standalone::Config> BrowserApi::effective_config() const {
         return {};
     return settings;
 }
+// A Signal reset retains a disabled hardware record. Use it only as a
+// station edit baseline, never as an applied identity or schedule authority.
+std::optional<standalone::Config> BrowserApi::station_baseline() const {
+    if (store_.signal_layout() && store_.config() && !store_.config()->enabled &&
+        store_.config()->callsign.empty() && store_.config()->locator.empty() &&
+        !(consumer_runtime_ && consumer_runtime_->network_profile()))
+        return saved_settings();
+    return effective_config();
+}
+// Hardware readbacks must survive a Signal reset without granting station authority.
 std::optional<standalone::Config> BrowserApi::saved_settings() const {
     if (!store_.healthy() ||
         (consumer_runtime_ && consumer_runtime_->source() == provisioning::RuntimeSource::Fault))
@@ -552,7 +613,7 @@ HttpResponse BrowserApi::standalone_frequency() const {
     return result;
 }
 HttpResponse BrowserApi::rf_calibration() const {
-    const auto config = effective_config();
+    const auto config = saved_settings();
     auto result = ok(
         "{\"schema\":\"rf-calibration\",\"target\":" +
         application::target(device_, service_.status().boot_id) + ",\"saved\":" +
@@ -591,7 +652,8 @@ HttpResponse BrowserApi::solar_edit(json::Value root) {
         return http_error(409, "not_configured");
     const auto edit = *root.get("edit");
     if (!json::fields(edit, {"action","settings"}) ||
-        (edit.get("action")->raw != "\"stage\"" && edit.get("action")->raw != "\"apply\""))
+        (edit.get("action")->raw != "\"stage\"" && edit.get("action")->raw != "\"apply\"" &&
+         edit.get("action")->raw != "\"restore_unconfigured\""))
         return http_error(400, "invalid_solar_action");
     const auto settings = standalone::parse_solar_document(*edit.get("settings"));
     if (!settings)
@@ -611,6 +673,13 @@ HttpResponse BrowserApi::solar_edit(json::Value root) {
                 return http_error(400, "frequency_not_allowed");
         }
     }
+    for (auto frequency : {settings->day_message_nhz, settings->night_message_nhz}) {
+        if (frequency && (*frequency < policy.minimum_frequency_nhz ||
+                          *frequency > policy.maximum_frequency_nhz ||
+                          !application::frequency_allowed(*frequency, c.allow_unqualified_frequency,
+                                                         c.allow_non_amateur_frequency)))
+            return http_error(400, "frequency_not_allowed");
+    }
     c.gray_line = settings->windows;
     if (!standalone::gray_line_frequency_update_allowed(c, nullptr, policy.minimum_frequency_nhz,
                                                         policy.maximum_frequency_nhz))
@@ -624,7 +693,12 @@ HttpResponse BrowserApi::solar_edit(json::Value root) {
     } else {
         if (!same || scheduler_.message_recovery_required())
             return http_error(409, "solar_review_required");
-        if (!store_.apply_solar(*settings))
+        const bool restore = edit.get("action")->raw == "\"restore_unconfigured\"";
+        if (restore && (!scheduler_.idle() || scheduler_.message_pause_pending() || pending_transaction_))
+            return http_error(409, "busy");
+        if (restore && !store_.can_restore_solar(*settings))
+            return http_error(422, "candidate_invalid");
+        if (restore ? !store_.restore_solar(*settings) : !store_.apply_solar(*settings))
             return http_error(503, "solar_apply_unconfirmed");
     }
     return solar();
@@ -641,7 +715,7 @@ HttpResponse BrowserApi::gray_line() const {
     return result;
 }
 HttpResponse BrowserApi::ntp_timeout() const {
-    const auto config = effective_config();
+    const auto config = saved_settings();
     const auto saved = config ? config->ntp_timeout_s : standalone::default_ntp_timeout_s;
     const auto active = scheduler_.active_ntp_timeout_s();
     auto result = ok("{\"schema\":\"ntp-timeout\",\"target\":" +
@@ -654,7 +728,7 @@ HttpResponse BrowserApi::ntp_timeout() const {
     return result;
 }
 HttpResponse BrowserApi::amplifier_timing() const {
-    const auto config = effective_config();
+    const auto config = saved_settings();
     const auto values = [](rf::AmplifierTiming t) {
         return "{\"lead_ms\":" + std::to_string(t.lead_ms) +
                ",\"tail_ms\":" + std::to_string(t.tail_ms) + "}";
@@ -699,7 +773,7 @@ HttpResponse BrowserApi::amplifier_timing() const {
 HttpResponse BrowserApi::filter_selector() const {
     const auto observation = service_.rf_chain_observation();
     const auto selected = observation.filter_selector;
-    const auto config = effective_config();
+    const auto config = saved_settings();
     const auto pins = config ? config->pins : hardware::PinPlan{};
     auto owners = config && config->si5351 && pins.engine == hardware::PinPlan::Engine::I2c
                             ? hardware::validate_si5351(pins, *config->si5351).pins.owners
@@ -791,7 +865,7 @@ HttpResponse BrowserApi::gpio_drive() const {
     return result;
 }
 HttpResponse BrowserApi::si5351() const {
-    const auto config = effective_config();
+    const auto config = saved_settings();
     const auto& boot = scheduler_.active_si5351();
     const bool qualified =
         scheduler_.boot_configured() && boot &&
@@ -826,7 +900,7 @@ HttpResponse BrowserApi::si5351() const {
     return result;
 }
 HttpResponse BrowserApi::gps() const {
-    const auto config = effective_config();
+    const auto config = saved_settings();
     const auto& boot = scheduler_.active_gps();
     auto result = ok("{\"schema\":\"gps\",\"target\":" +
         application::target(device_, service_.status().boot_id) +
@@ -1011,10 +1085,10 @@ HttpResponse BrowserApi::handle(const HttpRequest& request, std::string_view pri
     }
     return control_response(std::move(response));
 }
-HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view principal,
-                                        std::string_view authority, std::uint64_t transaction,
-                                        ManagementCarrier carrier,
-                                        const application::TestToneAuthority* tone_authority) {
+std::optional<HttpResponse> BrowserApi::admission_error(const HttpRequest& r,
+                                                        std::string_view principal,
+                                                        std::string_view authority,
+                                                        ManagementCarrier carrier) {
     if (service_.maintenance() && r.method != "GET" && !r.path.starts_with("/api/control/v1/test-tone/"))
         return http_error(409, "usb_maintenance_pending");
     // The parser already owns the complete HTTP body. Outer JSON whitespace
@@ -1075,6 +1149,138 @@ HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view p
         if (r.path != "/api/control/v1/test-tone/review")
             test_tone_.poll();
     }
+    return {};
+}
+
+// Finish constructing the internal PUT before entering the configuration writer.
+// Keeping the draft, validator and writer frames live together exceeds MSPLIM
+// on the authenticated native HTTP path.
+std::optional<HttpResponse> BrowserApi::prepare_progress(const HttpRequest& r, HttpRequest& apply,
+                                                         bool& shared_progress) {
+    constexpr bool amplifier = true, drive = true;
+    if (!progress_)
+        return http_error(404, "not_found");
+    if (r.body_view().size() > 512)
+        return http_error(413, "resource_body_too_large");
+    if (r.header("if-match").empty())
+        return http_error(428, "revision_required");
+    if (r.header("if-match") != revision())
+        return http_error(412, "revision_conflict");
+    const auto root = json::parse(r.body_view());
+    if (!root ||
+        application::validate_envelope(*root,
+                                       amplifier ? "progress"
+                                       : drive   ? "progress"
+                                                 : "progress",
+                                       "application", device_, service_.status().boot_id) !=
+            application::Envelope::Valid ||
+        !json::fields(*root->get("application"), {"draft_revision", "domain"}) ||
+        root->get("application")->get("domain")->type() != '"' ||
+        root->get("application")->get("draft_revision")->type() != '"' ||
+        root->get("application")->get("draft_revision")->string() !=
+            std::to_string(progress_->sequence()) ||
+        !progress_->sequence())
+        return http_error(400, "invalid_progress_application");
+    const auto requested_domain = root->get("application")->get("domain")->string();
+    auto applied = saved_settings();
+    if (consumer_runtime_ && consumer_runtime_->network_profile() && applied &&
+        (!applied->callsign.empty() || !applied->locator.empty()))
+        applied.reset();
+    auto candidate = progress_->candidate(
+        requested_domain == "drive" ? std::optional{drive_baseline()} : applied,
+        requested_domain, drive, amplifier);
+    if (!candidate)
+        return http_error(409, "incomplete_progress");
+    const auto domain = root->get("application")->get("domain")->string();
+    if (!amplifier && progress_->amplifier_view_required() &&
+        (domain == "radio" || domain == "all"))
+        return http_error(409, "amplifier_view_required");
+    if (domain == "drive") {
+        apply = r;
+        apply.method = "PUT";
+        apply.path = "/api/control/v1/gpio-drive";
+        apply.body = "{\"schema\":\"gpio-drive\",\"target\":" +
+                     application::target(device_, service_.status().boot_id) +
+                     ",\"gpio_drive_ma\":" + std::to_string(candidate->gpio_drive_ma) + "}";
+        apply.buffered_body.reset();
+        apply.selected_body = {};
+        return {};
+    }
+    // Re-enter complete idle/profile/encoding/restart authority. The scheduler
+    // and legacy CONFIG/PUT never read this draft or implicitly promote it.
+    apply = r;
+    apply.method = "PUT";
+    apply.path = "/api/control/v1/config";
+    auto& compatible = *candidate;
+    // A draft can outlive Stop, including across boots. Only an explicit
+    // enable request against the applied configuration can restore permission.
+    if (store_.signal_layout() && compatible.enabled &&
+        (!store_.config() || !store_.config()->enabled))
+        return http_error(409, "apply_disabled_first");
+    // Progress has no calibration authority. The synthesized config PUT
+    // preserves these omitted settings through the central config merger.
+    compatible.manual_correction_ppb = 0;
+    compatible.ntp_rf_calibration = false;
+    compatible.wspr_dial_frequency_hz.reset();
+    compatible.ntp_timeout_s = standalone::default_ntp_timeout_s;
+    compatible.amplifier_timing = {};
+    apply.body = standalone::serialize_config(compatible, true);
+    const auto storage_version = apply.body.find("\"version\":");
+    if (storage_version != std::string::npos)
+        apply.body.erase(storage_version,
+                         apply.body.find(',', storage_version) - storage_version + 1);
+    apply.buffered_body.reset();
+    apply.selected_body = {};
+    // The synthesized full config includes inherited fields. Only the
+    // requested draft can supply plan intent, except initial commissioning.
+    const bool commissioning = (requested_domain == "station" || requested_domain == "all") &&
+                               !store_.cw_selected() && !store_.can_select("wspr");
+    const bool plan = (requested_domain == "radio" || requested_domain == "all") &&
+                      progress_->has_wspr_plan();
+    shared_progress = !commissioning && !plan;
+    return {};
+}
+
+HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view principal,
+                                        std::string_view authority, std::uint64_t transaction,
+                                        ManagementCarrier carrier,
+                                        const application::TestToneAuthority* tone_authority) {
+    if (auto error = admission_error(r, principal, authority, carrier))
+        return std::move(*error);
+    // A draft Apply and a drive-only config patch each synthesize one PUT.
+    // Unwind the originating handler before rechecking admission and writing.
+    HttpRequest apply;
+    ControlStringWiper wipe_payload(apply.body);
+    const bool progress = r.path == "/api/control/v1/progress/apply" && r.method == "POST";
+    bool shared_progress = false;
+    if (progress) {
+        if (auto error = prepare_progress(r, apply, shared_progress))
+            return std::move(*error);
+    } else {
+        auto result = handle_resource(r, principal, transaction, carrier, tone_authority, false, &apply);
+        if (result.status != 200 || apply.path.empty())
+            return result;
+    }
+    if (auto error = admission_error(apply, principal, authority, carrier))
+        return std::move(*error);
+    auto result = handle_resource(apply, principal, transaction, carrier, tone_authority,
+                                  shared_progress, nullptr);
+    if (result.status != 200 || apply.path != "/api/control/v1/gpio-drive")
+        return result;
+    if (progress)
+        return progress_readback(false, true, true);
+    result = config();
+    result.body.pop_back();
+    result.body += std::string(",\"reboot_required\":") +
+                   (scheduler_.reboot_required() ? "true}" : "false}");
+    return result;
+}
+
+HttpResponse BrowserApi::handle_resource(const HttpRequest& r, std::string_view principal,
+                                         std::uint64_t transaction, ManagementCarrier carrier,
+                                         const application::TestToneAuthority* tone_authority,
+                                         bool shared_progress, HttpRequest* drive_update) {
+    const bool local_usb = carrier == ManagementCarrier::UsbPhysical;
     if (r.path.starts_with("/api/control/v1/test-tone/")) {
         application::TestToneAuthority authenticated;
         if (carrier == ManagementCarrier::UsbPhysical)
@@ -1187,7 +1393,7 @@ HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view p
                                 : "false") +
                 ",\"station_live_apply\":" +
                 std::string(consumer_runtime_ && consumer_runtime_->consumer_profile() &&
-                                    local_settings_ && effective_config()
+                                    local_settings_ && station_baseline()
                                 ? "true"
                                 : "false") +
                 ",\"softap\":true,\"ble\":true,\"restart\":" + (restart_ ? "true" : "false") + "}";
@@ -1346,82 +1552,6 @@ HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view p
     // Side-effect-free authoritative WSPR planning, under normal carrier auth.
     if (r.path == "/api/control/v1/progress/update" && r.method == "POST")
         return save_progress(r, false, true, true);
-    if (r.path == "/api/control/v1/progress/apply" && r.method == "POST") {
-        constexpr bool amplifier = true, drive = true;
-        if (!progress_)
-            return http_error(404, "not_found");
-        if (r.body_view().size() > 512)
-            return http_error(413, "resource_body_too_large");
-        if (r.header("if-match").empty())
-            return http_error(428, "revision_required");
-        if (r.header("if-match") != revision())
-            return http_error(412, "revision_conflict");
-        const auto root = json::parse(r.body_view());
-        if (!root ||
-            application::validate_envelope(*root,
-                                           amplifier ? "progress"
-                                           : drive   ? "progress"
-                                                     : "progress",
-                                           "application", device_, service_.status().boot_id) !=
-                application::Envelope::Valid ||
-            !json::fields(*root->get("application"), {"draft_revision", "domain"}) ||
-            root->get("application")->get("domain")->type() != '"' ||
-            root->get("application")->get("draft_revision")->type() != '"' ||
-            root->get("application")->get("draft_revision")->string() !=
-                std::to_string(progress_->sequence()) ||
-            !progress_->sequence())
-            return http_error(400, "invalid_progress_application");
-        const auto requested_domain = root->get("application")->get("domain")->string();
-        auto applied = saved_settings();
-        if (consumer_runtime_ && consumer_runtime_->network_profile() && applied &&
-            (!applied->callsign.empty() || !applied->locator.empty()))
-            applied.reset();
-        const auto candidate = progress_->candidate(
-            requested_domain == "drive" ? std::optional{drive_baseline()} : applied,
-            requested_domain, drive, amplifier);
-        if (!candidate)
-            return http_error(409, "incomplete_progress");
-        const auto domain = root->get("application")->get("domain")->string();
-        if (!amplifier && progress_->amplifier_view_required() &&
-            (domain == "radio" || domain == "all"))
-            return http_error(409, "amplifier_view_required");
-        if (domain == "drive") {
-            auto apply = r;
-            apply.method = "PUT";
-            apply.path = "/api/control/v1/gpio-drive";
-            apply.body = "{\"schema\":\"gpio-drive\",\"target\":" +
-                         application::target(device_, service_.status().boot_id) +
-                         ",\"gpio_drive_ma\":" + std::to_string(candidate->gpio_drive_ma) + "}";
-            apply.buffered_body.reset();
-            apply.selected_body = {};
-            auto result =
-                handle_current(apply, principal, authority, transaction, carrier, tone_authority);
-            if (result.status != 200)
-                return result;
-            return progress_readback(false, true, true);
-        }
-        // Re-enter complete idle/profile/encoding/restart authority. The scheduler
-        // and legacy CONFIG/PUT never read this draft or implicitly promote it.
-        auto apply = r;
-        apply.method = "PUT";
-        apply.path = "/api/control/v1/config";
-        auto compatible = *candidate;
-        // Progress has no calibration authority. The recursive legacy save
-        // preserves these omitted settings through the central config merger.
-        compatible.manual_correction_ppb = 0;
-        compatible.ntp_rf_calibration = false;
-        compatible.wspr_dial_frequency_hz.reset();
-        compatible.ntp_timeout_s = standalone::default_ntp_timeout_s;
-        compatible.amplifier_timing = {};
-        apply.body = standalone::serialize_config(compatible, true);
-        const auto storage_version = apply.body.find("\"version\":");
-        if (storage_version != std::string::npos)
-            apply.body.erase(storage_version,
-                             apply.body.find(',', storage_version) - storage_version + 1);
-        apply.buffered_body.reset();
-        apply.selected_body = {};
-        return handle_current(apply, principal, authority, transaction, carrier, tone_authority);
-    }
     if (r.path == "/api/control/v1/wspr-plan" && r.method == "POST") {
         if (r.body_view().size() > application::max_update_bytes)
             return http_error(413, "resource_body_too_large");
@@ -1438,7 +1568,7 @@ HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view p
         config.callsign = value->get("callsign")->string();
         config.locator = value->get("locator")->string();
         config.power_dbm = static_cast<unsigned>(power);
-        if (const auto saved = effective_config()) config.gps = saved->gps;
+        if (const auto saved = saved_settings()) config.gps = saved->gps;
         const auto station = scheduler_.station_snapshot(config);
         if (!station) return http_error(409, "gps_position_unavailable");
         if (!encoding::valid_station_details(config.callsign, config.locator, config.power_dbm))
@@ -1731,9 +1861,10 @@ HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view p
         }
         if (!store_.healthy())
             return http_error(503, "storage_fault");
-        if (!store_.config())
+        const auto applied = station_resource ? station_baseline() : effective_config();
+        if (!store_.config() || !applied)
             return http_error(409, "not_configured");
-        auto updated = *effective_config();
+        auto updated = *applied;
         if (hardware_resource) {
             if (!amplifier_resource && hardware::requires_amplifier_view(updated.pins))
                 return http_error(409, "amplifier_view_required");
@@ -1749,9 +1880,9 @@ HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view p
                 return http_error(400, "unsupported_pin_adapter");
             updated.pins = *pins;
             if (!amplifier_resource)
-                updated.pins.amplifier = effective_config()->pins.amplifier;
+                updated.pins.amplifier = applied->pins.amplifier;
             if (!root->get(field)->get("amplifier_active_high"))
-                updated.pins.amplifier_active_high = effective_config()->pins.amplifier_active_high;
+                updated.pins.amplifier_active_high = applied->pins.amplifier_active_high;
         }
         candidate = standalone::serialize_config(updated);
         if (station_resource) {
@@ -1781,11 +1912,16 @@ HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view p
             // granting an absent WSPR station any execution authority.
             const bool synthesis_settings = supplied.get("si5351") && saved_settings() &&
                                             json::fields(supplied, {}, {"pins", "si5351"});
-            mode = effective_config() || synthesis_settings ? application::ConfigWrite::Merge
-                                                            : application::ConfigWrite::Legacy;
+            const bool station_patch = json::fields(supplied, {"station"}) && station_baseline();
+            mode = effective_config() || synthesis_settings || station_patch
+                       ? application::ConfigWrite::Merge
+                       : application::ConfigWrite::Legacy;
         }
         if (config_update && json::fields(supplied, {"gpio_drive_ma"})) {
-            auto apply = r;
+            if (!drive_update)
+                return http_error(400, "invalid_drive_resource");
+            auto& apply = *drive_update;
+            apply = r;
             apply.method = "PUT";
             apply.path = "/api/control/v1/gpio-drive";
             apply.body = "{\"schema\":\"gpio-drive\",\"target\":" +
@@ -1794,15 +1930,7 @@ HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view p
                          "}";
             apply.buffered_body.reset();
             apply.selected_body = {};
-            auto result =
-                handle_current(apply, principal, authority, transaction, carrier, tone_authority);
-            if (result.status != 200)
-                return result;
-            result = config();
-            result.body.pop_back();
-            result.body += std::string(",\"reboot_required\":") +
-                           (scheduler_.reboot_required() ? "true}" : "false}");
-            return result;
+            return {};
         }
         auto wifi = supplied.get("wifi");
         auto password = wifi ? wifi->get("password") : std::nullopt;
@@ -1815,9 +1943,10 @@ HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view p
             return http_error(400, "invalid_config");
         candidate = *built;
     } else {
-        if (!store_.config() || !json::fields(*root, {"schedules"}))
+        const auto applied = effective_config();
+        if (!store_.config() || !applied || !json::fields(*root, {"schedules"}))
             return http_error(400, "invalid_schedules");
-        candidate = standalone::serialize_config(*effective_config());
+        candidate = standalone::serialize_config(*applied);
         auto current = json::parse(candidate);
         auto schedules = current->get("schedules")->raw;
         candidate.replace(schedules.offset(), schedules.size(),
@@ -1870,7 +1999,7 @@ HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view p
     if (!hardware_write && !drive_resource && validated->enabled &&
         scheduler_.message_recovery_required())
         return http_error(409, "message_recovery_required");
-    if (!store_.solar() && !hardware_write && !drive_resource && validated->enabled && store_.message_schedule() &&
+    if (!hardware_write && !drive_resource && validated->enabled && store_.message_schedule() &&
         store_.message_schedule()->enabled)
         return http_error(409, "message_schedule_enabled");
     if (!hardware_write && !drive_resource && validated->enabled &&
@@ -1896,6 +2025,13 @@ HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view p
     if (!drive_resource && local_usb && local_settings_ && consumer_runtime_ &&
         !consumer_runtime_->profile() &&
         consumer_runtime_->source() != provisioning::RuntimeSource::Factory) {
+        // Do not create a blank USB profile only to refuse the station write
+        // because its retained network differs from that new profile.
+        if (station_changed && !consumer_runtime_->consumer_profile() &&
+            !consumer_runtime_->network_profile() &&
+            (!validated->ssid.empty() || !validated->password.empty() ||
+             validated->ntp_ipv4 != standalone::default_time_server))
+            return http_error(409, "use_usb_wifi_resource");
         const auto error = local_settings_->ensure_local_profile();
         if (!error.empty())
             return http_error(503, error);
@@ -1903,7 +2039,19 @@ HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view p
     const bool consumer_station_write =
         (carrier == ManagementCarrier::ConsumerStation ||
          carrier == ManagementCarrier::ConsumerAp) &&
-        consumer_runtime_ && consumer_runtime_->consumer_profile() && local_settings_ && existing;
+        consumer_runtime_ && consumer_runtime_->consumer_profile() && local_settings_;
+    if (consumer_station_write && station_changed && !existing) {
+        // First Apply may set only the identity. The progress endpoint re-enters
+        // here with a full config, so check inherited fields after merging.
+        auto baseline = station_baseline();
+        if (!baseline || validated->enabled)
+            return http_error(409, "consumer_setup_identity_required");
+        baseline->callsign = validated->callsign;
+        baseline->locator = validated->locator;
+        baseline->power_dbm = validated->power_dbm;
+        if (*baseline != *validated)
+            return http_error(409, "consumer_setup_identity_required");
+    }
     if (!local_usb && !consumer_station_write && station_changed && consumer_runtime_ &&
         (consumer_runtime_->consumer_profile() || consumer_runtime_->network_profile()))
         return http_error(409, "consumer_setup_identity_required");
@@ -1942,10 +2090,19 @@ HttpResponse BrowserApi::handle_current(const HttpRequest& r, std::string_view p
          validated->gps.value_or(hardware::GpsSettings{}).daylight !=
              existing->gps.value_or(hardware::GpsSettings{}).daylight))
         return http_error(409, "use_solar_settings");
+    // Only a complete plan or an explicit recurrence edit applies WSPR.
+    // All other resources, including new ones, preserve the selected profile.
+    const bool apply_wspr =
+        (r.path == "/api/control/v1/config" && !shared_progress) ||
+        r.path == "/api/control/v1/schedules" ||
+        (config_update && (root->get("config")->get("schedules") ||
+                           root->get("config")->get("expires_utc_s")));
+    using Purpose = standalone::Scheduler::ConfigPurpose;
     auto response = scheduler_.command(
-        "CONFIG " + candidate, drive_resource   ? standalone::Scheduler::ConfigPurpose::Drive
-                               : hardware_write ? standalone::Scheduler::ConfigPurpose::Hardware
-                                                : standalone::Scheduler::ConfigPurpose::General);
+        "CONFIG " + candidate, drive_resource   ? Purpose::Drive
+                               : hardware_write ? Purpose::Hardware
+                               : apply_wspr     ? Purpose::ApplyWspr
+                                                : Purpose::Shared);
     auto value = json::parse(response);
     if (!value || value->get("ok")->raw != "true") {
         if (value && value->get("error") &&

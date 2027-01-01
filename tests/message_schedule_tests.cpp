@@ -2,6 +2,7 @@
 #include "network/local_usb_api.hpp"
 #include "network_support.hpp"
 #include "standalone/message_schedule.hpp"
+#include "standalone/progress.hpp"
 #include "runtime/json.hpp"
 #include "rf/observation.hpp"
 #include "runtime/sha256.hpp"
@@ -14,8 +15,9 @@ constexpr std::uint64_t ns = 1'000'000'000ULL;
 standalone::MessageSchedule schedule(std::uint64_t first, unsigned period = 60) {
     standalone::MessageSchedule s;
     s.enabled = true;
-    s.first_start_utc_ns = first;
-    s.period_s = period;
+    s.start_minute = ((first) / 60000000000ULL) % 60;
+    s.start_second = ((first) / 1000000000ULL) % 60;
+    s.repeat_minutes = period / 60;
     s.message.job_id = std::string(32, '0');
     s.message.mode = "qrss";
     s.message.text = "E";
@@ -30,7 +32,7 @@ standalone::MessageSchedule schedule(std::uint64_t first, unsigned period = 60) 
     return s;
 }
 network::HttpResponse call(network_test::Fixture& f, std::string method, std::string path,
-                           std::string body = {}, std::string revision = {}) {
+                           std::string body = {}, std::string revision = {}, std::uint64_t transaction = 0) {
     network::HttpRequest r;
     r.method = std::move(method);
     r.path = std::move(path);
@@ -41,7 +43,7 @@ network::HttpResponse call(network_test::Fixture& f, std::string method, std::st
                  {"content-type", "application/json"}};
     if (!revision.empty())
         r.headers["if-match"] = revision;
-    auto result = f.api.handle(network_test::control_request(r), "peer", "127.0.0.1:8443");
+    auto result = f.api.handle(network_test::control_request(r), "peer", "127.0.0.1:8443", transaction);
     if (result.status >= 400 && r.path == "/api/control/v1/unregistered")
         std::cerr << result.status << ": " << result.body << std::endl;
     return result;
@@ -59,6 +61,236 @@ void advance(network_test::Fixture& f, std::uint64_t monotonic) {
 int main() {
     using Daylight = hardware::GpsSettings::Daylight;
     const auto anchor = 1793001605000000000ULL;
+    {
+        // An inactive draft advances the ETag but must not move an accepted
+        // 90-minute recurrence when the editor saves in the following hour.
+        network_test::Fixture f;
+        network_test::FixtureFlash<standalone::flash_layout::signal_size> media;
+        standalone::SignalJournal journal(media);
+        f.store.signal_journal(journal);
+        f.clock.utc = anchor;
+        assert(f.store.load());
+        auto active = schedule(anchor, 5400);
+        active.enabled = false;
+        assert(f.store.save_message_schedule(active));
+        active.enabled = true;
+        assert(f.store.save_message_schedule(active));
+        f.scheduler.poll();
+        const auto due = anchor + 5400 * ns;
+        assert(f.scheduler.next_message_start() == due);
+        f.clock.now += 3600 * ns;
+        auto inactive = schedule(anchor, 600);
+        inactive.enabled = false;
+        inactive.message.mode = "dfcw";
+        inactive.message.space_frequency_nhz = inactive.message.mark_frequency_nhz + 5 * ns;
+        auto draft = envelope(f, inactive);
+        draft.replace(draft.find("\"schedule\":"), 11, "\"draft\":");
+        const std::string path = "/api/control/v1/message-schedule";
+        const auto prior = call(f, "GET", path).etag;
+        const auto result = call(f, "PUT", path, draft, prior);
+        assert(result.status == 200 && result.etag != prior);
+        assert(f.scheduler.next_message_start() == due);
+        f.scheduler.poll();
+        assert(f.scheduler.next_message_start() == due);
+        assert(call(f, "PUT", path, draft, prior).status == 412);
+    }
+    {
+        network_test::Fixture f;
+        network_test::FixtureFlash<standalone::flash_layout::signal_size> media;
+        standalone::SignalJournal journal(media);
+        f.store.signal_journal(journal);
+        assert(f.store.load());
+        auto c = *standalone::parse_config(network_test::config);
+        c.enabled = false;
+        assert(f.store.apply_wspr(c));
+        auto saved = schedule(anchor, 600);
+        saved.enabled = false;
+        assert(f.store.save_message_schedule(saved));
+        auto edit = saved;
+        edit.message.text = "T";
+        assert(f.store.save_cw_draft(edit) && f.store.select_signal("wspr"));
+        const auto before = media.bytes;
+        assert(f.scheduler.pause_message() && before == media.bytes);
+        assert(f.store.select_signal("qrss"));
+        saved.enabled = true;
+        assert(f.store.save_message_schedule(saved));
+        const auto active = media.bytes;
+        const std::string path = "/api/control/v1/message-schedule";
+        auto draft = envelope(f, edit);
+        draft.replace(draft.find("\"schedule\":"), 11, "\"draft\":");
+        assert(call(f, "PUT", path, draft, call(f,"GET",path).etag).status == 409);
+        assert(f.store.healthy() && active == media.bytes);
+        assert(f.scheduler.pause_message() && !f.store.message_schedule()->enabled);
+        assert(f.store.reserve_message(anchor));
+        const auto recovery = media.bytes;
+        assert(f.scheduler.message_recovery_required());
+        assert(call(f, "PUT", path, envelope(f, edit), call(f,"GET",path).etag).status == 409);
+        assert(f.store.message_in_flight() && media.bytes == recovery);
+        assert(f.scheduler.pause_message() && !f.store.message_in_flight());
+        const auto selection = journal.selection();
+        const auto drafts = f.store.cw_profiles_json(true);
+        const auto target = application::target(std::string(32, 'a'), f.service.status().boot_id);
+        const auto update = [&](std::string resource, std::string fields) {
+            const auto url = "/api/control/v1/" + resource;
+            const auto body = "{\"schema\":\"" + resource + "\",\"target\":" + target + "," + fields + "}";
+            assert(call(f, "PUT", url, body, call(f, "GET", url).etag).status == 200);
+            assert(f.store.load() && journal.selection() == selection);
+            assert(f.store.cw_profiles_json(true) == drafts);
+        };
+        update("ntp-timeout", R"("timeout_s":7200)");
+        assert(f.store.config()->ntp_timeout_s == 7200);
+        update("amplifier-timing", R"("timing":{"lead_ms":123,"tail_ms":456})");
+        assert(f.store.config()->amplifier_timing.tail_ms == 456);
+        update("rf-calibration", R"("calibration":{"manual_ppm":"1.250","mode":"manual"})");
+        assert(f.store.config()->manual_correction_ppb == 1250);
+        update("station", R"("station":{"callsign":"AA0NT","locator":"EM19","power_dbm":37})");
+        assert(f.store.config()->locator == "EM19");
+        const auto merge = [&](std::string fields) {
+            const auto body = "{\"schema\":\"config-update\",\"target\":" + target +
+                R"(,"mode":"merge","config":{)" + fields + "}}";
+            assert(call(f, "POST", "/api/control/v1/config/update", body,
+                        call(f, "GET", path).etag).status == 200);
+            assert(f.store.load() && journal.selection() == selection);
+            assert(f.store.cw_profiles_json(true) == drafts);
+        };
+        merge(R"("wifi":{"ssid":"new-network","password":"test-password"})");
+        assert(f.store.config()->ssid == "new-network");
+        merge(R"("station":{"callsign":"AA0NT","locator":"EM20","power_dbm":37})");
+        assert(f.store.config()->locator == "EM20");
+        // Repeating a disable for an already inactive WSPR plan cannot select it.
+        const auto disabled = media.bytes;
+        merge(R"("enabled":false)");
+        assert(media.bytes == disabled);
+        merge(R"("enabled":false,"station":{"callsign":"AA0NT","locator":"EM22","power_dbm":37})");
+        assert(f.store.config()->locator == "EM22");
+        merge(R"("allow_unqualified_frequency":true,"allow_non_amateur_frequency":false)");
+        assert(f.store.config()->allow_unqualified_frequency);
+        merge(R"("allow_unqualified_frequency":false)");
+        assert(!f.store.config()->allow_unqualified_frequency);
+        network_test::Flash draft_flash;
+        standalone::Progress progress(draft_flash);
+        assert(progress.load());
+        f.api.progress_settings(progress);
+        const auto fields = execution::json::parse(
+            R"({"locator":"EM21","wifi":{"ssid":"draft-network","password":"draft-password"}})");
+        f.store.progress(progress);
+        const auto before_update = media.bytes;
+        const auto progress_update = "{\"schema\":\"progress\",\"target\":" + target +
+            R"(,"request_id":"11111111111111111111111111111111","fields":{"locator":"EM21"}})";
+        const auto draft_revision = f.api.revision();
+        assert(call(f, "POST", "/api/control/v1/progress/update", progress_update, draft_revision).status == 200);
+        assert(progress.load() && progress.fields().find("EM21") != std::string::npos);
+        const auto sequence = progress.sequence();
+        assert(call(f, "POST", "/api/control/v1/progress/update", progress_update, draft_revision).status == 412);
+        assert(progress.sequence() == sequence && media.bytes == before_update);
+        assert(f.store.erase_progress() && progress.load());
+        assert(progress.fields().find("EM21") == std::string::npos && media.bytes == before_update);
+        assert(f.store.load() && journal.selection() == selection && f.store.cw_profiles_json(true) == drafts);
+        assert(fields && progress.save(*fields, std::string(64, 'a')));
+        for (const std::string domain : {"station", "network", "radio", "all"}) {
+            const auto body = "{\"schema\":\"progress\",\"target\":" + target +
+                ",\"application\":{\"draft_revision\":\"" + std::to_string(progress.sequence()) +
+                "\",\"domain\":\"" + domain + "\"}}";
+            assert(call(f, "POST", "/api/control/v1/progress/apply", body, f.api.revision()).status == 200);
+            assert(f.store.load() && journal.selection() == selection);
+            assert(f.store.cw_profiles_json(true) == drafts);
+        }
+        assert(f.store.config()->locator == "EM21" && f.store.config()->ssid == "draft-network");
+        update("gray-line", "\"settings\":" + standalone::serialize_gray_line({}));
+        merge("\"gray_line\":" + standalone::serialize_gray_line({}));
+        update("standalone-frequency", R"("frequency_hz":14095600)");
+        assert(f.store.config()->wspr_dial_frequency_hz == 14095600);
+        assert(f.store.save(*f.store.config()) && f.store.load());
+        assert(journal.selection() == selection && f.store.cw_profiles_json(true) == drafts);
+    }
+    {
+        // Exercise the explicit plan paths from a different applied modulation.
+        network_test::Fixture f;
+        network_test::FixtureFlash<standalone::flash_layout::signal_size> media;
+        standalone::SignalJournal journal(media);
+        f.store.signal_journal(journal);
+        assert(f.store.load());
+        auto config = *standalone::parse_config(network_test::config);
+        config.wspr_dial_frequency_hz = 14095600;
+        assert(f.store.apply_wspr(config));
+        auto cw = schedule(anchor, 600);
+        cw.enabled = false;
+        assert(f.store.save_message_schedule(cw));
+        cw.message.text = "T";
+        assert(f.store.save_cw_draft(cw));
+        const auto drafts = f.store.cw_profiles_json(true);
+        const auto profiles = f.store.cw_profiles_json();
+        const auto target = application::target(std::string(32, 'a'), f.service.status().boot_id);
+        auto verify_plan = [&] {
+            assert(f.store.load() && !journal.selection().enabled && !f.store.cw_selected());
+            assert(f.store.can_select("wspr") && f.store.can_select("qrss"));
+            assert(f.store.cw_profiles_json(true) == drafts && f.store.cw_profiles_json() == profiles);
+            assert(f.store.select_signal("qrss") && f.store.load());
+        };
+        const auto expiry = "{\"schema\":\"config-update\",\"target\":" + target +
+            R"(,"mode":"merge","config":{"expires_utc_s":1900000000}})";
+        const auto before = media.bytes;
+        network::HttpRequest ap;
+        ap.method = "POST";
+        ap.path = "/api/usb/v1/ap";
+        ap.body = "{\"contract\":\"Wsprry-Control/1\",\"schema\":\"ap-request\",\"target\":" + target + "}";
+        const auto revision = f.api.revision();
+        auto request_ap = [&](bool available) {
+            return network::local_usb_ap_request(ap, std::string(32, 'a'),
+                f.service.status().boot_id, revision, available).status;
+        };
+        assert(request_ap(true) == 412);
+        ap.headers["if-match"] = revision;
+        assert(request_ap(false) == 409 && request_ap(true) == 202);
+        for (const auto* resource : {"status", "operations", "application", "capabilities"})
+            assert(call(f, "GET", std::string("/api/control/v1/") + resource).status == 200);
+        assert(call(f, "POST", "/api/control/v1/pins/validate", "{}").status == 400);
+        assert(call(f, "POST", "/api/control/v1/wspr-plan",
+                    R"({"callsign":"AA0NT","locator":"EM18","power_dbm":37})").status == 200);
+        assert(f.service.begin_maintenance());
+        const auto blocked = call(f, "POST", "/api/control/v1/config/update", expiry, revision);
+        assert(blocked.status == 409 && blocked.body.find("usb_maintenance_pending") != std::string::npos);
+        f.service.end_maintenance();
+        unsigned restarts = 0;
+        f.api.restart_control([](void* p) { ++*static_cast<unsigned*>(p); return true; }, &restarts);
+        const auto restart = call(f, "POST", "/api/control/v1/restart", "{}", f.api.revision(), 31);
+        assert(restart.status == 202 && restarts == 0);
+        f.api.finish_request(31);
+        assert(restarts == 1 && before == media.bytes);
+        assert(f.store.load() && f.store.cw_selected() && !journal.selection().enabled);
+        assert(f.store.cw_profiles_json(true) == drafts && f.store.cw_profiles_json() == profiles);
+        const auto line = "CONFIG " + standalone::serialize_config(config);
+        assert(f.scheduler.command(line).find("\"ok\":true") != std::string::npos);
+        assert(f.store.load() && f.store.cw_selected());
+        assert(f.scheduler.command(line, standalone::Scheduler::ConfigPurpose::ApplyWspr)
+                   .find("\"ok\":true") != std::string::npos);
+        verify_plan();
+        // The full PUT is internal to progress application, never a public bypass.
+        const auto unchanged = media.bytes;
+        const auto retired = call(f, "PUT", "/api/control/v1/config", network_test::config, f.api.revision());
+        assert(retired.status == 405 && retired.body.find("use_configuration_update") != std::string::npos);
+        assert(unchanged == media.bytes && f.store.cw_selected());
+        assert(call(f, "POST", "/api/control/v1/config/update",
+                    network_test::configuration_update(network_test::config, f.service.status().boot_id),
+                    f.api.revision()).status == 200);
+        verify_plan();
+        assert(call(f, "PUT", "/api/control/v1/schedules",
+                    R"({"schedules":[{"period_s":240,"phase_s":0}]})", f.api.revision()).status == 200);
+        verify_plan();
+        assert(call(f, "POST", "/api/control/v1/config/update", expiry, f.api.revision()).status == 200);
+        verify_plan();
+        assert(f.store.config()->expires_utc_s == 1900000000);
+        // Clearing is a storage operation. Null is not an accepted Control/1 schedule.
+        const auto invalid = "{\"schema\":\"message-schedule\",\"target\":" + target +
+                             ",\"schedule\":null}";
+        const auto intact = media.bytes;
+        assert(call(f, "PUT", "/api/control/v1/message-schedule", invalid, f.api.revision()).status == 400);
+        assert(intact == media.bytes);
+        assert(f.store.save_message_schedule(std::nullopt) && f.store.load());
+        assert(!f.store.can_select("qrss") && f.store.can_select("wspr"));
+        assert(!f.store.message_schedule() && !journal.selection().enabled);
+        assert(f.store.cw_profiles_json(true) == drafts);
+    }
     {
         network_test::Fixture f;
         auto config = *standalone::parse_config(network_test::config);
@@ -123,7 +355,7 @@ int main() {
         config->enabled = false;
         config->ssid = std::string(32, 's');
         config->password = std::string(63, 'p');
-        config->ntp_ipv4 = std::string(29, 'n') + ".example.test";
+        config->ntp_ipv4 = std::string(52, 'n') + ".example.test";
         config->schedules.clear();
         for (unsigned i = 0; i < 8; ++i)
             config->schedules.push_back({86400, (712 + i) * 120});
@@ -250,7 +482,7 @@ int main() {
         auto config = *standalone::parse_config(network_test::config);
         config.ssid = std::string(32, 's');
         config.password = std::string(63, 'p');
-        config.ntp_ipv4 = std::string(59, 'n') + "." + std::string(51, 'n');
+        config.ntp_ipv4 = std::string(59, 'n') + "." + std::string(51, 'n') + "." + std::string(22, 'n');
         config.schedules.clear();
         for (unsigned i = 0; i < 8; ++i)
             config.schedules.push_back({86400, (712 + i) * 120});
@@ -343,16 +575,45 @@ int main() {
         assert(restored.load() && restored.config() == config);
         assert(!standalone::parse_config(std::string(4097, ' ')));
     }
+    {
+        const auto midnight = time::sntp_min_utc_ns + 86400 * ns;
+        auto boundary = schedule(midnight - ns, 7 * 60);
+        assert(boundary.start_minute == 59 && boundary.start_second == 59);
+        assert(standalone::next_message_slot(boundary, midnight - 3 * ns, 0, 2 * ns) == midnight - ns);
+        assert(standalone::next_message_slot(boundary, midnight - 3 * ns + 1, 0, 2 * ns) ==
+               midnight + 419 * ns);
+        assert(standalone::next_message_slot(boundary, midnight - ns, 0) == midnight + 419 * ns);
+        assert(standalone::next_message_slot(boundary, midnight, 0) == midnight + 3599 * ns);
+        boundary = schedule(midnight, 90 * 60);
+        assert(standalone::next_message_slot(boundary, midnight, midnight + 5400 * ns) ==
+               midnight + 10800 * ns);
+        assert(!standalone::next_message_slot(boundary, time::sntp_max_utc_ns - ns, 0));
+        boundary.repeat_minutes = standalone::MessageSchedule::maximum_minutes + 1;
+        assert(!standalone::next_message_slot(boundary, midnight, 0));
+    }
     for (const unsigned minutes : {7U, 20U, 90U}) {
         const auto s = schedule(anchor, minutes * 60);
         const auto period = std::uint64_t{minutes} * 60 * ns;
-        assert(standalone::next_message_slot(s, anchor, 0) == anchor);
-        assert(standalone::next_message_slot(s, anchor + 1, 0) == anchor + period);
-        assert(standalone::next_message_slot(s, anchor + period, anchor + period) ==
-               anchor + 2 * period);
+        assert(standalone::next_message_slot(s, anchor-1, 0) == anchor);
+        assert(standalone::next_message_slot(s, anchor, 0) == anchor + period);
         assert(standalone::next_message_slot(s, anchor + 86400 * ns, 0) ==
-               anchor + ((86400 * ns + period - 1) / period) * period);
+               anchor + 86400 * ns + period);
+        if (minutes == 7) {
+            auto first = standalone::next_message_slot(s, anchor + 3594*ns, 0);
+            assert(first == anchor + 3780*ns);
+            assert(standalone::next_message_slot(s, *first, 0) == anchor + 4020*ns);
+        }
         assert(!standalone::next_message_slot(s, anchor, UINT64_MAX));
+        if (minutes == 90) {
+            network_test::Fixture f;
+            f.clock.utc = anchor;
+            assert(f.store.save_message_schedule(s));
+            f.scheduler.poll();
+            assert(f.scheduler.next_message_start() == anchor + period);
+            f.clock.now += 3600 * ns;
+            f.scheduler.poll();
+            assert(f.scheduler.next_message_start() == anchor + period);
+        }
     }
     {
         auto s = schedule(anchor);
@@ -435,9 +696,9 @@ int main() {
         f.clock.now = 31 * ns;
         f.scheduler.gps_position(time::gps::Position{0, 0, 0});
         assert(status() == "waiting_for_gps_fix");
-        message.expires_utc_s = start / ns + 2;
-        assert(f.store.save_message_schedule(message));
-        assert(status() == "expired");
+        const auto legacy = standalone::serialize_message_schedule(message);
+        const auto obsolete = std::string("{\"expires_utc_s\":0,") + legacy.substr(1);
+        assert(!standalone::parse_message_schedule(*execution::json::parse(obsolete)));
     }
     {
         auto s = schedule(anchor);
@@ -451,11 +712,11 @@ int main() {
         assert(!standalone::parse_message_schedule(
             *execution::json::parse(standalone::serialize_message_schedule(s))));
         s = schedule(anchor);
-        s.period_s = 61;
+        s.start_second = 60;
         assert(!standalone::parse_message_schedule(
             *execution::json::parse(standalone::serialize_message_schedule(s))));
         s = schedule(anchor);
-        s.expires_utc_s = anchor / ns + 1;
+        s.start_minute = 60;
         assert(!standalone::parse_message_schedule(
             *execution::json::parse(standalone::serialize_message_schedule(s))));
         s = schedule(anchor);
@@ -502,7 +763,7 @@ int main() {
     {
         network_test::Fixture f;
         auto s = schedule(f.clock.snapshot().utc_now_ns + 5 * ns);
-        s.expires_utc_s = s.first_start_utc_ns / ns + 65;
+
         assert(f.store.save_message_schedule(s));
         f.scheduler.poll();
         const auto first = f.store.watermark();
@@ -515,8 +776,7 @@ int main() {
         advance(f, 66 * ns);
         advance(f, 67 * ns + 1000);
         advance(f, 121 * ns);
-        assert(f.store.watermark() == first + 60 * ns);
-        assert(f.scheduler.message_status().find("expired") != std::string::npos);
+        assert(f.store.watermark() == first + 120 * ns);
     }
     {
         network_test::Fixture f;
@@ -657,14 +917,29 @@ int main() {
                     }
         assert(f.flash.bytes == bytes && execution::status_json(f.service.status()) == before);
     }
+    for (bool profiles : {false, true})
     for (bool message : {false, true}) {
         network_test::Fixture f;
+        network_test::FixtureFlash<standalone::flash_layout::signal_size> media;
+        standalone::SignalJournal journal(media);
+        if (profiles) {
+            f.store.signal_journal(journal);
+            assert(f.store.load());
+        }
         auto config = *standalone::parse_config(network_test::config);
-        config.enabled = !message;
+        config.enabled = false;
         config.wspr_dial_frequency_hz = 14095600;
-        assert(f.store.save(config));
-        if (message)
-            assert(f.store.save_message_schedule(schedule(f.clock.utc + 120 * ns)));
+        assert(f.store.apply_wspr(config));
+        if (message) {
+            auto cw = schedule(f.clock.utc + 120 * ns);
+            cw.enabled = false;
+            assert(f.store.save_message_schedule(cw));
+            cw.enabled = true;
+            assert(f.store.save_message_schedule(cw));
+        } else {
+            config.enabled = true;
+            assert(f.store.save(config));
+        }
         advance(f, 118 * ns);
         assert(f.service.activity().state == execution::State::Armed);
         advance(f, (message ? 120 : 121) * ns);
@@ -683,8 +958,25 @@ int main() {
         extra.insert(1, "\"job_id\":\"arbitrary\",");
         assert(call(f, "POST", "/api/control/v1/schedules/stop", extra, read.etag).status == 400);
         assert(f.flash.bytes == bytes && f.service.activity().state == execution::State::Running);
-        const auto stopped = call(f, "POST", "/api/control/v1/schedules/stop", stop, read.etag);
+        // Another browser has queued an 800 ms autosave using the pre-stop revision.
+        const auto pending_editor = call(f, "GET", "/api/control/v1/message-schedule");
+        auto inactive = schedule(anchor, 600);
+        inactive.enabled = false;
+        auto delayed = envelope(f, inactive);
+        delayed.replace(delayed.find("\"schedule\":"), 11, "\"draft\":");
+        auto finish = stop;
+        finish.replace(finish.rfind("true"), 4, "\"after_current\"");
+        const auto pending = call(f, "POST", "/api/control/v1/schedules/stop", finish, read.etag);
+        assert(pending.status == 200 && pending.etag != read.etag);
+        assert(execution::json::parse(pending.body)->get("disable_pending")->raw == "true");
+        assert(f.flash.bytes == bytes && f.service.activity().state == execution::State::Running);
+        const auto stopped = call(f, "POST", "/api/control/v1/schedules/stop", stop, pending.etag);
         assert(stopped.status == 200 && stopped.etag != read.etag);
+        const auto after_stop = f.flash.bytes;
+        assert(call(f, "PUT", "/api/control/v1/message-schedule", delayed, pending_editor.etag).status == 412);
+        assert(call(f, "PUT", "/api/control/v1/message-schedule", envelope(f, schedule(anchor, 600)),
+                    pending_editor.etag).status == 412);
+        assert(f.flash.bytes == after_stop);
         const auto result = execution::json::parse(stopped.body);
         assert(result && result->get("stopped")->raw == "true");
         assert(f.scheduler.idle() && !f.service.activity().owned && !f.service.activity().output_active);
@@ -692,12 +984,20 @@ int main() {
         assert(!f.store.message_schedule() || !f.store.message_schedule()->enabled);
         assert(!f.store.message_in_flight());
         standalone::Store reboot(f.flash);
+        standalone::SignalJournal rebooted(media);
+        if (profiles) reboot.signal_journal(rebooted);
         assert(reboot.load() && !reboot.config()->enabled);
+        if (profiles) {
+            assert(!rebooted.selection().enabled);
+            assert(rebooted.selection().mode == (message ? standalone::SignalJournal::Mode::Qrss
+                                                         : standalone::SignalJournal::Mode::Wspr));
+        }
         assert(!reboot.message_schedule() || !reboot.message_schedule()->enabled);
         assert(reboot.watermark() == watermark && !reboot.message_in_flight());
         advance(f, 240 * ns);
         assert(!f.service.activity().output_active && !f.service.activity().owned);
         assert(call(f, "POST", "/api/control/v1/schedules/stop", stop, read.etag).status == 412);
+        if (profiles && message) assert(f.store.select_signal("wspr"));
         const auto enabled = "{\"schema\":\"config-update\",\"target\":" +
             application::target(std::string(32, 'a'), f.service.status().boot_id) +
             ",\"mode\":\"merge\",\"config\":{\"enabled\":true}}";
@@ -708,6 +1008,14 @@ int main() {
         current = call(f, "GET", "/api/control/v1/schedules/stop");
         assert(call(f, "POST", "/api/control/v1/config/update", enabled, current.etag).status == 200);
         assert(f.scheduler.suspended()); // A separate Console STOP still needs its existing recovery.
+        current = call(f, "GET", "/api/control/v1/schedules/stop");
+        const auto pending_network = call(f, "PUT", "/api/control/v1/network",
+                                          "{\"enabled\":false}", current.etag);
+        assert(pending_network.status == 200 && f.api.mutation_pending());
+        current = call(f, "GET", "/api/control/v1/schedules/stop");
+        assert(call(f, "POST", "/api/control/v1/schedules/stop", stop, current.etag).status == 200);
+        assert(!f.store.config()->enabled && f.api.mutation_pending());
+        f.api.finish_request(0, false);
     }
     {
         network_test::Fixture f;

@@ -8,10 +8,10 @@ The AP recovery page and encrypted User wipe exchange remain independent of Wi-F
 
 | Resource | Bound/behavior |
 | --- | --- |
-| Port-80 connections | Two across AP and station; excess connections reset without evicting admitted clients |
+| Port-80 connections | Two across AP and station; each admitted task holds one lwIP backlog slot until teardown. While both slots are occupied, new SYNs wait for client retransmission. Unexpected excess accept callbacks fail closed |
 | Task storage | Compile-time `sizeof(PicoHttpServer) <= 2048`; dynamic response sources, windows, and lwIP are excluded |
 | HTTP input | Existing 2048-byte headers and 32768-byte body maximum; narrower setup-route limits retained |
-| Header admission | Raw-prefix growth requires 5120 bytes of workspace; the completed header separately admits method/path, strings, and map nodes using its byte and field counts; both retain the 32768-byte authority reserve, and pressure refuses the connection before allocation |
+| Header admission | Raw-prefix growth requires 5120 bytes of workspace; the completed header separately admits method/path, strings, and map nodes using its byte and field counts; both retain the 32768-byte authority reserve, and temporary prefix pressure leaves the packet with lwIP for retry within the original request deadline |
 | Body admission | Existing shared paged-buffer admission; already reserved body pages continue without requiring another header allowance |
 | Output | At most one write of 2920 bytes for static assets or 1024 bytes for other output per task per poll; first task alternates each poll; immutable assets borrow flash storage |
 | Lifetime | Ten seconds from accept to dispatch. Dispatch starts a ten-second idle timeout renewed by acknowledgments of outstanding response bytes |

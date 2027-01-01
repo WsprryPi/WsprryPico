@@ -40,6 +40,27 @@ bool take(OwnerChallengeSlot& slot, const OwnerChallengeBinding& value, std::uin
 } // namespace
 
 int main() {
+    // A trusted operation cannot authorize a different route or a stale profile.
+    for (auto operation : {OwnerOperation::Readback, OwnerOperation::OwnerPropose,
+                           OwnerOperation::OwnerApprove, OwnerOperation::OwnerRemove,
+                           OwnerOperation::ClientEnroll, OwnerOperation::ClientRevoke,
+                           OwnerOperation::NetworkReplace, OwnerOperation::ServerRenew,
+                           OwnerOperation::ResetIntent}) {
+        OwnerChallengeSlot challenge;
+        auto current = binding();
+        current.operation = operation;
+        assert(challenge.issue(current, 1000));
+        auto other = current;
+        other.operation = operation == OwnerOperation::Readback ? OwnerOperation::ClientEnroll
+                                                               : OwnerOperation::Readback;
+        assert(!take(challenge, other, 1001) && !challenge.pending());
+        assert(challenge.issue(current, 1002));
+        auto stale = current;
+        --stale.profile_generation;
+        assert(!take(challenge, stale, 1003) && !challenge.pending());
+        assert(challenge.issue(current, 1004));
+        assert(take(challenge, current, 1005) && !take(challenge, current, 1006));
+    }
     OwnerChallengeSlot slot;
     auto ticket = binding();
     assert(!slot.issue(ticket, 0)); // More than 30 seconds.

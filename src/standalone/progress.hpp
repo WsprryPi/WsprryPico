@@ -17,9 +17,10 @@ class Progress {
     explicit Progress(Flash& flash) : flash_(flash), journal_(flash, 0, 2048) {}
     bool load();
     bool erase();
+    bool discard_legacy_signal();
     bool stage_solar(const SolarSettings&, std::uint64_t config_sequence);
     const SolarSettings* solar_draft(std::uint64_t config_sequence) const {
-        return solar_ && solar_base_ == config_sequence ? &*solar_ : nullptr;
+        return healthy() && solar_ && solar_base_ == config_sequence ? &*solar_ : nullptr;
     }
     // Caller validates the envelope, authority and common revision first.
     // Empty optional means no verified commit; never report field success then.
@@ -34,6 +35,10 @@ class Progress {
                                     std::string_view domain = "all", bool drive = false,
                                     bool amplifier = false) const;
     bool amplifier_view_required() const;
+    bool has_wspr_plan() const {
+        static_assert(progress_fields[4] == "schedules" && progress_fields[5] == "expires_utc_s");
+        return values_[4] || values_[5];
+    }
     bool drive_matches(unsigned applied_ma) const {
         return !values_.back() || *values_.back() == std::to_string(applied_ma);
     }

@@ -403,7 +403,15 @@ int main() {
     static wsprrypico::standalone::Progress progress(progress_flash);
     const bool progress_loaded = progress.load();
     store.progress(progress);
-    const bool store_loaded = store.load() && progress_loaded;
+    static wsprrypico::standalone::PicoAccessMedia access_media;
+    static wsprrypico::provisioning::AccessStore access_store(access_media);
+    const bool access_store_loaded = access_store.load();
+    static wsprrypico::standalone::PicoFlash signal_flash(
+        wsprrypico::standalone::PicoFlash::Region::Signal);
+    static wsprrypico::standalone::SignalJournal signal_journal(signal_flash);
+    store.signal_journal(signal_journal);
+    const bool resetting = access_store.record() && access_store.record()->reset.pending();
+    const bool store_loaded = progress_loaded && access_store_loaded && store.load(resetting);
     const auto ntp_timeout_s = store.config() ? store.config()->ntp_timeout_s
                                               : wsprrypico::standalone::default_ntp_timeout_s;
     const auto discipline = wsprrypico::standalone::clock_profile(ntp_timeout_s);
@@ -411,9 +419,6 @@ int main() {
     static wsprrypico::standalone::PicoProfileMedia profile_media;
     static wsprrypico::provisioning::ProfileStore profile_store(profile_media);
     const bool profile_store_loaded = profile_store.load();
-    static wsprrypico::standalone::PicoAccessMedia access_media;
-    static wsprrypico::provisioning::AccessStore access_store(access_media);
-    const bool access_store_loaded = access_store.load();
     static wsprrypico::firmware::PicoIdentitySource identities;
     static wsprrypico::standalone::PicoFlash ntp_flash(
         wsprrypico::standalone::PicoFlash::Region::Ntp);
@@ -495,6 +500,7 @@ int main() {
     const bool runtime_profile_loaded_at_boot =
         profile_store_loaded &&
         runtime_profile.load(profile_store, identities.device_id(), build_bundle);
+    runtime_profile.use_signal_station();
     bool gps_clock_fault = false; // A changed raw clock domain requires a new boot.
     const auto runtime_profile_ready = [&]() {
         return !gps_clock_fault && runtime_profile_loaded_at_boot && runtime_profile.control_healthy(profile_store);
@@ -668,6 +674,7 @@ int main() {
             return static_cast<wsprrypico::provisioning::PicoBondStore*>(p)->erase_reset_storage();
         },
         &bond_store, &ntp_retention);
+    reset_targets.signal_media(signal_flash);
     reset_targets.udp_logging(udp_store);
     static wsprrypico::standalone::PicoFlash history_flash(
         wsprrypico::standalone::PicoFlash::Region::History);
@@ -888,7 +895,10 @@ int main() {
                             server.listening(),
                             deployment_matches || network_only_source);
     watchdog_hw->scratch[1] = 3;
-    std::array<char, wsprrypico::standalone::max_config_bytes + 7> line{};
+    // The single console input survives across polls, including while an HTTP
+    // Apply is validating configuration. Keep its full capacity out of every
+    // core 0 call chain. The console loop still wipes it after each command.
+    static std::array<char, wsprrypico::standalone::max_config_bytes + 7> line{};
     std::size_t length = 0;
     bool overflow = false;
     wsprrypico::usb::ConsoleReply console_reply;
@@ -2081,7 +2091,8 @@ int main() {
                        ? "{\"ok\":true}\n"
                        : "{\"ok\":false,\"error\":\"network_unavailable\"}\n";
         }
-        return scheduler.command(text);
+        // Console CONFIG is an explicit complete plan, unlike a scoped settings update.
+        return scheduler.command(text, wsprrypico::standalone::Scheduler::ConfigPurpose::ApplyWspr);
     };
     const auto expire_ap_if_due = [&]() {
         const auto now_ms = time_us_64() / 1000ULL;

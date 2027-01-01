@@ -196,7 +196,7 @@ std::string LocalSettings::wifi_save(execution::json::Value wifi) {
 std::string LocalSettings::station_save(const standalone::Config&) {
     if (!healthy())
         return "storage_fault";
-    if (!runtime_.consumer_profile() || runtime_.consumer_profile()->usb_managed)
+    if (store_.signal_layout() || !runtime_.consumer_profile() || runtime_.consumer_profile()->usb_managed)
         return {};
     // Transfer station authority without changing the effective configuration.
     // The caller's requested complete Config is committed afterwards through

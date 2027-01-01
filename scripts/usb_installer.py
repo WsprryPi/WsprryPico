@@ -39,6 +39,7 @@ import shlex
 import shutil
 import stat
 import struct
+import zlib
 import subprocess
 import tarfile
 import tempfile
@@ -63,7 +64,8 @@ SCHEMA_BYTES = None  # A deployed adapter may supply its verified immutable byte
 HISTORY_START = 0x3EA000
 HISTORY_END = 0x3EC000
 HISTORY_ERASED = b'\xff' * (HISTORY_END - HISTORY_START)
-PERSISTENT_START = HISTORY_START
+SIGNAL_START = 0x3DA000
+PERSISTENT_START = SIGNAL_START
 FLASH_SIZE = 0x400000
 PICOTOOL_MIN_VERSION = (2, 3, 0)
 PICOTOOL_OPTIONS = {
@@ -410,7 +412,7 @@ def uf2_blocks(data, application_end):
     this exact absolute-family block. Programming uses that identified reader;
     all persistent sectors, including the final sector, must read back unchanged.
     """
-    require(application_end in (0x103EA000, 0x103EC000, 0x103EE000, 0x103F0000), 'Unsupported application/storage layout')
+    require(application_end in (0x103DA000, 0x103EA000, 0x103EC000, 0x103EE000, 0x103F0000), 'Unsupported application/storage layout')
     require(data and len(data) % 512 == 0 and len(data) <= MAX_DOWNLOAD, 'Invalid UF2 length')
     count = len(data) // 512
     blocks, workaround = {}, 0
@@ -766,14 +768,16 @@ def preserved_start(manifest, record=None):
     if record is not None and record.get('installer_version') in ('0.2.0', '0.2.1'):
         return 0x3ee000
     end = manifest['update']['application_end']
-    require(end in ('103ea000','103ec000','103ee000','103f0000'), 'Unsupported preserved storage layout')
+    require(end in ('103da000','103ea000','103ec000','103ee000','103f0000'), 'Unsupported preserved storage layout')
     return int(end,16)-0x10000000
 
 
 def require_storage_transition(previous, candidate):
     old = preserved_start(previous)
     new = preserved_start(candidate)
-    require(old > HISTORY_START or new == HISTORY_START,
+    require(old != SIGNAL_START or new == SIGNAL_START,
+            'Rollback would expose Signal profiles to application writes')
+    require(old > HISTORY_START or new <= HISTORY_START,
             'Rollback would expose the History enrollment journal to application writes')
     require(old > HISTORY_END or new <= HISTORY_END,
             'Rollback would expose the UDP logging journal to application writes')
@@ -801,7 +805,11 @@ def read_transaction_flash(tool, serial, path, record):
 def authorize_storage_migration(record, previous, candidate, before):
     require_storage_transition(previous, candidate)
     old, new = preserved_start(previous), preserved_start(candidate)
-    if new == HISTORY_START and old > HISTORY_START:
+    if new == SIGNAL_START and old > SIGNAL_START:
+        require(before[SIGNAL_START:HISTORY_START] == b'\xff' * (HISTORY_START - SIGNAL_START),
+                'Signal journal area is not erased; migration is unsupported')
+        record['signal_transition'] = 'legacy-to-signal/1'
+    if new <= HISTORY_START and old > HISTORY_START:
         require(record.get('initialize_history') is True,
                 'The first History layout upgrade requires --initialize-history-storage')
         require(before[HISTORY_END:old] == b'\xff' * (old - HISTORY_END),
@@ -946,7 +954,9 @@ def verify_local(files):
     """Private developer metadata; never a public release or CI receipt."""
     require(isinstance(files,dict) and 'local-build.json' in files, 'Missing developer bundle metadata')
     meta = decode(files['local-build.json'])
-    require(isinstance(meta, dict) and meta.get('schema') in ('wsprrypico-local-build/1','wsprrypico-local-build/2','wsprrypico-local-build/3'), 'Unsupported developer bundle schema')
+    # The exact (schema, contract, application end) tuples below are the
+    # single allowlist for local layouts, independent of release manifests.
+    require(isinstance(meta, dict), 'Invalid developer bundle metadata')
     require(set(meta) == {'schema','board','variant','version','source','usb_update_contract','application_end','uf2'} and
             isinstance(meta.get('source'),dict) and set(meta['source']) == {'revision','dirty','identity','inputs_sha256'} and
             isinstance(meta.get('uf2'),dict) and set(meta['uf2']) == {'path','bytes','sha256'}, 'Invalid developer bundle shape')
@@ -956,9 +966,10 @@ def verify_local(files):
             all(isinstance(source[key],str) for key in ('revision','identity','inputs_sha256')) and
             isinstance(asset['path'],str) and isinstance(asset['sha256'],str) and
             type(asset['bytes']) is int and asset['bytes']>0, 'Invalid developer bundle field types')
-    require(((meta['schema'], meta['usb_update_contract'], meta['application_end']) in
+    require((meta['schema'], meta['usb_update_contract'], meta['application_end']) in
              (('wsprrypico-local-build/1', 1, '103ee000'), ('wsprrypico-local-build/1', 1, '103f0000'),
-              ('wsprrypico-local-build/2', 2, '103ec000'), ('wsprrypico-local-build/3', 3, '103ea000'))) and meta['board'] == 'pico2_w' and
+              ('wsprrypico-local-build/2', 2, '103ec000'), ('wsprrypico-local-build/3', 3, '103ea000'),
+              ('wsprrypico-local-build/4', 4, '103da000')) and meta['board'] == 'pico2_w' and
             (meta['variant'] == 'normal' or (meta['usb_update_contract'] in (2, 3) and meta['variant'] in ('inhibited','si5351-engineering'))) and meta['version'] == '0.0.0-devel' and
             re.fullmatch(HEX40, source['revision']) and type(source['dirty']) is bool and
             re.fullmatch(HEX64, source['inputs_sha256']) and
@@ -967,8 +978,6 @@ def verify_local(files):
             set(files) == {'local-build.json', asset['path']} and
             asset['bytes'] == len(files[asset['path']]) and asset['sha256'] == sha(files[asset['path']]),
             'Incompatible or changed developer bundle')
-    require(type(meta['usb_update_contract']) is int and meta['usb_update_contract'] in (1, 2, 3),
-            'Developer image lacks the supported USB/storage contract')
     image = uf2_blocks(files[asset['path']], int(meta['application_end'], 16))
     require(b'WsprryPico USB maintenance 1 postboot verification 1' in image,
             'Developer image is missing its linked USB update declaration')
@@ -1032,9 +1041,9 @@ def build_local(args):
     require(match and match[1].startswith(revision[:12]), 'Developer linked source identity unavailable')
     data = (output / ('firmware/' + target + '.uf2')).read_bytes()
     mapping = (output / ('firmware/' + target + '.elf.map')).read_text()
-    end = re.search(r'^FLASH\s+0x10000000\s+0x003(ea000|ec000|ee000|f0000)\s+xr$', mapping, re.M)
+    end = re.search(r'^FLASH\s+0x10000000\s+0x003(da000|ea000|ec000|ee000|f0000)\s+xr$', mapping, re.M)
     require(end, 'Developer linked storage boundary unavailable')
-    storage_contract = {'ea000': 3, 'ec000': 2, 'ee000': 1, 'f0000': 1}[end[1]]
+    storage_contract = {'da000': 4, 'ea000': 3, 'ec000': 2, 'ee000': 1, 'f0000': 1}[end[1]]
     meta = {'schema': f'wsprrypico-local-build/{storage_contract}', 'board': 'pico2_w', 'variant': variant,
             'version': '0.0.0-devel', 'source': {'revision': revision, 'dirty': bool(status),
                 'identity': match[1], 'inputs_sha256': before}, 'usb_update_contract': storage_contract,
@@ -1867,6 +1876,8 @@ def prune_transactions(root, *, retain_history=False, keep=None, admit=True):
         require(value['schema'] == 'wsprrypico-usb-transaction/1' and
                 directory.name.startswith(value['serial'] + '-') and re.fullmatch(SERIAL, value['serial']),
                 'Unknown private transaction identity')
+        if value.get('recover_update') is True and value['stage'] == 'complete':
+            continue  # Retain the linked pair as recovery evidence.
         if value['stage'] == 'complete' and value['recovery_required'] is False:
             complete.append(directory)
         elif value['recovery_required'] is False:
@@ -2031,9 +2042,13 @@ def direct_baseline(args, board, candidate, root):
     prior = snapshot = None
     if prior_path:
         path = prior_path.expanduser().absolute()
-        require(path.name == 'transaction.json' and path.parent.parent == root and path.parent.is_dir(),
+        require(path.name == 'transaction.json' and (path.parent.parent == root or
+                (getattr(args, 'recover_update', False) and root.parent.name == 'managed' and
+                 path.parent.parent in (root.parent.parent, root.parent / path.parent.parent.name))) and path.parent.is_dir(),
                 'Select a retained transaction in the selected state directory')
         private_directory(path.parent)
+        require(not successor_link(path).exists() and not successor_link(path).is_symlink(),
+                'Use the linked successor for this correction')
         prior = decode(private_input(path, 65536))
         require(prior.get('schema') == 'wsprrypico-usb-transaction/1' and
                 prior.get('operation') == 'upgrade' and prior.get('serial') == board['serial'] and
@@ -2057,7 +2072,7 @@ def direct_baseline(args, board, candidate, root):
         files = read_bundle(args.installed_bundle)
         previous, old_image = (verify_local(files) if 'local-build.json' in files else
                                verify_bundle(files, args.branch))
-    require(preserved_start(previous) == preserved_start(candidate) == HISTORY_START and
+    require(preserved_start(previous) == preserved_start(candidate) <= HISTORY_START and
             not getattr(args, 'initialize_history_storage', False),
             'Direct upgrade requires identical current storage layouts')
     return files, previous, old_image, prior, snapshot
@@ -2070,6 +2085,223 @@ def check_direct_flash(before, old_image, manifest, prior):
         require(sha(history_region(before)) == prior['history_sha256'] and
                 sha(erased_history(before)[preserved_start(manifest):]) == prior['persistent_sha256'],
                 'Live History or other reserved state differs from retained transaction')
+
+
+def successor_link(path):
+    # Keep the original transaction directory byte-for-byte intact.
+    return path.parent.parent / ('.successor-' + path.parent.name + '.json')
+
+
+def recovery_evidence(path):
+    """Bind a successor to the immutable private inputs, including the redacted readbacks."""
+    files = {name: sha(private_input(path.parent / name, MAX_DOWNLOAD)) for name in
+             ('transaction.json', 'preflight.json', 'before.bin', 'after.bin')}
+    bundle, _, _ = transaction_bundle(path, decode(private_input(path, 65536)))
+    return dict(files, bundle={name: sha(data) for name, data in bundle.items()})
+
+
+def check_first_signal(data):
+    # SignalJournal::commit, first publication only. Reconstruct all metadata,
+    # including unused banks and padding, from the six CRC-protected records.
+    expected = bytearray(b'\xff' * 65536)
+    commit = bytearray(256)
+    struct.pack_into('<4s4BQ', commit, 0, b'SIG\x01', 0, 1, 0, 0, 1)
+    payloads = []
+    for i, sector in enumerate((0, 2, 6, 8, 10, 12)):
+        size = 8192 if i == 1 else 4096
+        base = sector * 4096 + size
+        length = int.from_bytes(data[base+16:base+18], 'little')
+        require(length <= size - 256, 'Invalid migrated Signal record size')
+        header = bytearray(256)
+        struct.pack_into('<4sB3xQH', header, 0, b'SIG\x01', i, 1, length)
+        payloads.append(data[base+256:base+256+length])
+        record = header + payloads[-1] + bytes(-length % 256)
+        expected[base:base+len(record)] = record
+        struct.pack_into('<QIHB', commit, 16 + 16*i, 1, zlib.crc32(record), length, 1)
+    struct.pack_into('<I', commit, 252, zlib.crc32(commit[:252]))
+    expected[61440:61696] = commit
+    require(data == expected, 'Expected a healthy first Signal generation with no applied or enabled profile')
+    require(payloads[:5] in ([bytes(2), bytes(14), b'', b'', b''], [b'']*5),
+            'Unexpected station, Solar or profile data after migration')
+    return payloads[5]
+
+
+def retained_progress(fields):
+    removed = {'callsign', 'locator', 'power_dbm', 'enabled', 'schedules', 'expires_utc_s'}
+    return {key: value for key, value in fields.items() if key not in removed}
+
+
+def private_migration_progress(data, public):
+    # The legacy wide bank may contain a binary Solar suffix. Progress::fields
+    # hides the password, while discard_legacy_signal retains the entire value.
+    previous = decode(data.split(b'\0', 1)[0].removeprefix(b'DRF4'))
+    require(isinstance(previous, dict) and previous.get('schema') in
+            ('saved-progress/1', 'saved-progress/2', 'saved-progress/3') and
+            isinstance(previous.get('fields'), dict), 'Invalid previous progress record')
+    private = retained_progress(previous['fields'])
+    projected = dict(private)
+    wifi = private.get('wifi')
+    if wifi is not None:
+        require(isinstance(wifi, dict) and set(wifi) == {'ssid', 'password'} and
+                isinstance(wifi['ssid'], str) and isinstance(wifi['password'], str),
+                'Invalid private Wi-Fi progress')
+        projected['wifi'] = dict(wifi, password=None)
+    require(json.dumps(projected, sort_keys=True) == json.dumps(public, sort_keys=True),
+            'Previous progress differs from public preflight')
+    return private
+
+
+def check_migration_append(old, live, fields=None):
+    # Reproduce Journal::append on the two legacy banks. Only the next
+    # configuration marker or the exact retained progress projection may differ.
+    wide = b'WWPSTOR3'
+    size = 4096 if any(old[i:i+8] == wide for i in (0, 4096)) else 2048
+    sequence, latest = 0, 0
+    for bank in (0, 4096):
+        width = 4096 if old[bank:bank+8] == wide else 2048
+        for pos in range(bank, bank + 4096, width):
+            slot = old[pos:pos+width]
+            if slot == b'\xff' * width:
+                continue
+            magic, seq, length = struct.unpack_from('<8sQI', slot)
+            require(magic == (wide if width == 4096 else b'WWPSTOR2') and seq and
+                    length <= width-64 and zlib.crc32(slot[:-4]) == int.from_bytes(slot[-4:], 'little'),
+                    'Invalid previous journal record')
+            if seq > sequence:
+                sequence, latest = seq, pos
+    if fields is not None and not sequence:
+        require(live == old and not fields, 'Unexpected progress after migration')
+        return
+    pos = latest + size if sequence else 0
+    expected = bytearray(old)
+    if pos >= (latest // 4096 + 1) * 4096:
+        pos = 4096 if latest < 4096 else 0
+        expected[pos:pos+4096] = b'\xff' * 4096
+    data = b'signal-layout/1'
+    if fields is not None:
+        prior_length = int.from_bytes(old[latest+16:latest+20], 'little')
+        fields = private_migration_progress(old[latest+32:latest+32+prior_length], fields)
+        length = int.from_bytes(live[pos+16:pos+20], 'little')
+        require(length <= size-64, 'Invalid progress length')
+        data = live[pos+32:pos+32+length]
+        prefix = b'DRF4' if size == 4096 else b''
+        require(data.startswith(prefix) and json.dumps(decode(data[len(prefix):]), sort_keys=True) ==
+                json.dumps(dict(schema='saved-progress/3', fields=fields, receipt='0'*64, outcomes={}),
+                           sort_keys=True), 'Saved non-Signal progress changed')
+    slot = bytearray(b'\xff' * size)
+    struct.pack_into('<8sQI', slot, 0, wide if size == 4096 else b'WWPSTOR2', sequence+1, len(data))
+    slot[32:32+len(data)] = data
+    struct.pack_into('<I', slot, size-4, zlib.crc32(slot[:-4]))
+    expected[pos:pos+size] = slot
+    require(expected == live, 'Unexpected legacy journal changes')
+    if sequence:
+        length = int.from_bytes(old[latest+16:latest+20], 'little')
+        return old[latest+32:latest+32+length].split(b'\0', 1)[0]
+    return b''
+
+
+def migrated_hardware(raw, legacy):
+    # Compare the private representation too. Public snapshots omit secrets,
+    # filter settings, logging, amplifier timing and the NTP timeout.
+    state = decode(raw) if raw else None
+    if isinstance(state, dict) and 'schema' in state:
+        require(state['schema'] in ('standalone-state/3', 'standalone-state/4', 'standalone-state/5')
+                and (legacy or state['message_schedule'] is None), 'Unexpected migrated hardware envelope')
+        config = state['config']
+        logging = state.get('logging', dict(enabled=False, maximum_severity=6))
+        filters = state.get('filter_selector')
+    else:
+        config, logging, filters = state, dict(enabled=False, maximum_severity=6), None
+    if config is not None:
+        require(isinstance(config, dict) and config['enabled'] is False, 'Unexpected hardware authority')
+        if legacy:
+            config.update(station=dict(callsign='', locator='', power_dbm=0), schedules=[], expires_utc_s=0)
+            config.pop('gray_line', None)
+            config.pop('wspr_dial_frequency_hz', None)
+            if 'beacon' in config:
+                config['beacon'] = 0
+    return json.dumps([config, logging, filters], sort_keys=True)
+
+
+def check_recovery_flash(before, old_image, manifest, prior, path, snapshot):
+    if not prior.get('signal_transition'):
+        check_direct_flash(before, old_image, manifest, prior)
+        return
+    original = private_input(path.parent / 'before.bin', FLASH_SIZE)
+    require(len(before) == FLASH_SIZE and before.startswith(old_image) and
+            sha(history_region(before)) == prior['history_sha256'] and
+            original[SIGNAL_START:HISTORY_START] == b'\xff' * 65536,
+            'Installed image, History or original Signal baseline differs')
+    hardware = check_first_signal(before[SIGNAL_START:HISTORY_START])
+    legacy = check_migration_append(original[0x3fb000:0x3fd000], before[0x3fb000:0x3fd000])
+    require(migrated_hardware(hardware, False) == migrated_hardware(legacy, True),
+            'Migrated hardware, credentials, logging or filters changed')
+    fields = signal_transition_v1(saved_semantics(snapshot))['progress_fields']
+    check_migration_append(original[0x3f0000:0x3f2000], before[0x3f0000:0x3f2000], fields)
+    for start, end in ((HISTORY_END, 0x3f0000), (0x3f2000, 0x3fb000), (0x3fd000, FLASH_SIZE)):
+        require(before[start:end] == original[start:end], 'Reserved state changed outside Signal migration')
+
+
+def recover_update_checkpoint(args, board, files, manifest, root, client):
+    path = args.from_transaction.absolute()
+    _, previous, old_image, prior, snapshot = direct_baseline(args, board, manifest, root)
+    require(manifest.get('developer_variant', 'normal') == 'normal' and
+            previous.get('developer_variant', 'normal') == 'normal', 'Recover and Update requires normal firmware')
+    require(prior.get('recovery_required') is True and not prior.get('verification_release_boot') and
+            prior['failure_stage'] in ('launching_verification_boot', 'application_verified_maintenance_held') and
+            prior.get('signal_transition', '') in ('', 'legacy-to-signal/1') and
+            not prior.get('initialize_history_pending') and not prior.get('direct_bootsel') and
+            prior['uf2_sha256'] != candidate_asset(files, manifest)['sha256'] and
+            previous['update'].get('postboot_verification') == 1, 'Select a different correction for a held upgrade')
+    if 'signal_transition' in prior:
+        require(preserved_start(manifest) == SIGNAL_START, 'Unexpected migration layout')
+    check_direct_source(args, previous, manifest, client)
+    after = private_input(path.parent / 'after.bin', FLASH_SIZE)
+    require(len(after) == FLASH_SIZE and after.startswith(old_image) and
+            sha(after[preserved_start(previous):]) == prior['persistent_sha256'],
+            'Original programming evidence differs')
+    admit_signal_transition(snapshot)
+    binding = dict(parent=board['parent'], serial=board['serial'], predecessor=str(path),
+                   evidence=recovery_evidence(path), correction=candidate_asset(files, manifest)['sha256'])
+    proof = root / ('.recover-update-' + sha(json.dumps(binding, sort_keys=True).encode()) + '.json')
+    if board['mode'] == 'application':
+        live = public_snapshot(board)
+        admit_signal_transition(live)
+        with Management(board) as m:
+            require(m.hello['target'] == live['target'] and live['target']['device_id'] == device_id(board['serial'])
+                    and live['firmware'] == previous['firmware_version'] and
+                    live['source_revision'] == previous['source'].get('identity', previous['source']['revision'][:12])
+                    and m.get('/api/usb/v1/maintenance')['phase'] == 'verification',
+                    'Original firmware is not in verification hold')
+        expected = saved_semantics(snapshot)
+        if prior.get('signal_transition'):
+            expected = signal_transition_v1(expected)
+        observed = saved_semantics(live)
+        # The old calibration endpoint hid saved zero on a station-free device.
+        # Never use this incomplete response as the successor baseline.
+        if (prior.get('signal_transition') and observed['calibration'] is None and
+                expected['calibration'] == {'manual_ppm': '0.000', 'mode': 'manual'}):
+            observed['calibration'] = expected['calibration']
+        require(json.dumps(expected, sort_keys=True) == json.dumps(observed, sort_keys=True),
+                'Unexpected saved state differences on held firmware')
+        checkpoint = dict(binding=binding, held=live)
+        if proof.exists():
+            existing = decode(private_input(proof, MAX_DOWNLOAD))
+            require(existing['binding'] == binding and existing['held']['target'] == live['target'] and
+                    existing['held']['revision'] == live['revision'],
+                    'Recovery checkpoint changed')
+        else:
+            save_json(proof, checkpoint)
+        return dict(stage='correction_awaiting_bootsel', recovery_required=True, serial=board['serial'],
+                    version=manifest['firmware_version'], source=manifest['source']['revision'],
+                    uf2_sha256=binding['correction'], recover_update=True,
+                    transaction=str(path), manual_bootsel_required=True,
+                    next='Reconnect this Pico in BOOTSEL and repeat Recover and Update with the same image.')
+    require(proof.is_file(), 'Recover and Update requires the running verification checkpoint first')
+    checkpoint = decode(private_input(proof, MAX_DOWNLOAD))
+    require(checkpoint['binding'] == binding and checkpoint['held']['target']['device_id'] == device_id(board['serial']), 'Recovery checkpoint no longer matches')
+    args.recovery_checkpoint = checkpoint
+    return None
 
 
 def check_direct_source(args, previous, candidate, client):
@@ -2101,6 +2333,11 @@ def transaction(args, files, manifest, image, client=None):
                 'Selected Pico mode changed; select the same board again before retrying')
         require_operation_mode(args.operation, board, bool(getattr(args, 'from_transaction', None) or
                                                             getattr(args, 'installed_bundle', None)))
+        correction = getattr(args, 'recover_update', False)
+        if correction:
+            result = recover_update_checkpoint(args, board, files, manifest, private_directory(args.state_dir), client)
+            if result:
+                return result
         require(direct or not (getattr(args, 'from_transaction', None) or getattr(args, 'source_checkout', None)),
                 'Direct upgrade requires the selected board in BOOTSEL')
         tool = programming_picotool(args)
@@ -2130,10 +2367,14 @@ def transaction(args, files, manifest, image, client=None):
                   'picotool': tool.identity, 'stage': 'validated', 'recovery_required': False,
                   # A raw BOOTSEL install has no trusted prior manifest. Its
                   # preflight must never export a possible installed key.
-                  'protect_history': args.operation == 'install' or preserved_start(manifest) == HISTORY_START,
+                  'protect_history': args.operation == 'install' or preserved_start(manifest) <= HISTORY_START,
                   'initialize_history': initialize_history}
         if direct:
             record['direct_bootsel'] = True
+        if correction:
+            record.update(recover_update=True,
+                          predecessor=args.recovery_checkpoint['binding'],
+                          held_boot=args.recovery_checkpoint['held']['target']['boot_id'])
         path = directory / 'transaction.json'
         save_json(path, record)
         try:
@@ -2144,6 +2385,11 @@ def transaction(args, files, manifest, image, client=None):
             snapshot = None
             if direct:
                 old_files, old_manifest, old_image, prior, snapshot = direct_baseline(args, board, manifest, root)
+                if correction:
+                    save_json(directory / 'held.json', args.recovery_checkpoint)
+                    record['held_sha256'] = sha((directory / 'held.json').read_bytes())
+                    if prior.get('signal_transition'):
+                        record['signal_transition'] = prior['signal_transition']
                 installed = directory / 'installed'
                 installed.mkdir(mode=0o700)
                 for name, data in old_files.items():
@@ -2154,6 +2400,8 @@ def transaction(args, files, manifest, image, client=None):
                     admit_saved_grid_storage(snapshot, image)
                     save_json(directory / 'preflight.json', snapshot)
                     record['baseline_transaction'] = str(args.from_transaction.absolute())
+                    if correction:
+                        record['preflight_sha256'] = sha((directory / 'preflight.json').read_bytes())
                 else:
                     for marker in (b'WsprryPico station-independent GPIO drive settings\0',
                                    b'WsprryPico GPS and beacon storage 4\0'):
@@ -2194,7 +2442,9 @@ def transaction(args, files, manifest, image, client=None):
                             'Installed public tag/source changed; retain the original verified bundle and '
                             'supply it independently with --installed-bundle. No reset or firmware write was requested.')
                 require_storage_transition(old_manifest, manifest)
-                if preserved_start(old_manifest) > HISTORY_START and preserved_start(manifest) == HISTORY_START:
+                if preserved_start(manifest) == SIGNAL_START and preserved_start(old_manifest) > SIGNAL_START:
+                    admit_signal_transition(snapshot)
+                if preserved_start(old_manifest) > HISTORY_START and preserved_start(manifest) <= HISTORY_START:
                     require(initialize_history, 'The first History layout upgrade requires --initialize-history-storage')
                 else:
                     require(not initialize_history, 'History initialization requires a verified legacy layout')
@@ -2263,7 +2513,13 @@ def transaction(args, files, manifest, image, client=None):
                         'explicit --replace-unidentified-application is required to replace them while retaining erased saved state.')
                 record['initial_flash'] = classification
             elif direct:
-                check_direct_flash(before, old_image, manifest, prior)
+                if correction:
+                    check_recovery_flash(before, old_image, manifest, prior, args.from_transaction, snapshot)
+                    require(before == read_transaction_flash(tool, serial, directory / 'confirmed.bin', record),
+                            'Flash changed between recovery reads')
+                    check_successor(record, path, linked=False)
+                else:
+                    check_direct_flash(before, old_image, manifest, prior)
             else:
                 require(not blank, 'Erased board requires explicit install operation')
                 require(snapshot['serial'] == serial and snapshot['parent'] == board['parent'] and
@@ -2282,7 +2538,12 @@ def transaction(args, files, manifest, image, client=None):
                                    root=root)
                     record['installed_reference_repaired'] = True
             record.update(stage='backed_up', program_authorized=True)
+            if correction:
+                record.update(recovery_required=True, manual_bootsel_required=False)
             save_json(path, record)
+            if correction:
+                save_json(successor_link(args.from_transaction), dict(transaction=str(path),
+                          uf2_sha256=record['uf2_sha256']))
             return program_verified(args, tool, record, path, manifest, image, before, snapshot)
         except BaseException as error:
             record['failure_stage'] = record['stage']
@@ -2297,8 +2558,34 @@ def transaction(args, files, manifest, image, client=None):
                                      if isinstance(error, KeyboardInterrupt) else str(error), record, path, error) from error
 
 
+def check_successor(record, path, *, linked=True):
+    binding = record['predecessor']
+    parent = Path(binding['predecessor'])
+    private_directory(parent.parent)
+    if linked:
+        require(decode(private_input(successor_link(parent), 65536)) ==
+                dict(transaction=str(path), uf2_sha256=record['uf2_sha256']), 'Recovery successor link changed')
+    if record.get('preserved'):
+        require(sha(private_input(path.parent / 'after.bin', FLASH_SIZE)) == record['correction_readback'],
+                'Correction readback evidence changed')
+    require(sha(private_input(path.parent / 'confirmed.bin', FLASH_SIZE)) == record['backup_sha256'],
+            'Correction backup evidence changed')
+    require(record.get('direct_bootsel') is True and record.get('saved_baseline') == 'retained' and
+            record['operation'] == 'upgrade' and record.get('protect_history') is True and
+            not record.get('initialize_history_pending') and
+            binding['evidence'] == recovery_evidence(parent) and
+            binding['correction'] == record['uf2_sha256'] and binding['parent'] == record['parent'] and
+            binding['serial'] == record['serial'] and
+            record.get('signal_transition') == decode(private_input(parent, 65536)).get('signal_transition') and
+            sha(private_input(path.parent / 'held.json', MAX_DOWNLOAD)) == record['held_sha256'] and
+            sha(private_input(path.parent / 'preflight.json', MAX_DOWNLOAD)) == record['preflight_sha256'],
+            'Recover and Update evidence changed')
+
+
 def program_verified(args, tool, record, path, manifest, image, before, snapshot):
     serial, directory = record['serial'], path.parent
+    if record.get('recover_update'):
+        check_successor(record, path)
     require(record.get('program_authorized') is True or record.get('preserved') is True,
             'Programming was not authorized by completed compatibility checks')
     selected(serial, 'bootsel', record['parent'])
@@ -2307,7 +2594,7 @@ def program_verified(args, tool, record, path, manifest, image, before, snapshot
     record.update(stage='programming', recovery_required=True)
     save_json(path, record)  # Durable ambiguity begins before spawning the writer.
     if record.get('initialize_history_pending') is True:
-        require(preserved_start(manifest) == HISTORY_START and record.get('initialize_history') is True,
+        require(preserved_start(manifest) <= HISTORY_START and record.get('initialize_history') is True,
                 'Invalid History storage initialization authority')
         tool.run(serial, 'erase', '-r', '0x103ea000', '0x103ec000', timeout=120)
         before = erased_history(before)
@@ -2320,6 +2607,8 @@ def program_verified(args, tool, record, path, manifest, image, before, snapshot
             'Program or reserved flash readback mismatch; leave board in BOOTSEL')
     if record.get('initialize_history_pending') is True:
         record.update(initialize_history_pending=False, history_sha256=sha(HISTORY_ERASED))
+    if record.get('recover_update'):
+        record['correction_readback'] = sha(erased_history(after))
     record.update(stage='programmed_and_flash_verified', preserved=True)
     save_json(path, record)
     record.update(stage='launching_verification_boot')
@@ -2360,6 +2649,14 @@ def verify_application(args, tool, record, path, manifest, snapshot):
     require(observed and observed['firmware'] == manifest['firmware_version'] and
             observed['source_revision'] == manifest['source'].get('identity', manifest['source']['revision'][:12]),
             'Application identity/version verification failed; manual BOOTSEL recovery required')
+    correction = record.get('recover_update') is True
+    if correction:
+        check_successor(record, path)
+        require(observed['revision'] == record.get('correction_revision', observed['revision']) and
+                observed['target']['boot_id'] != record['held_boot'] and
+                observed['target']['boot_id'] == record.get('correction_boot', observed['target']['boot_id']),
+                'Correction boot changed or old firmware is still running')
+        admit_signal_transition(observed)
     releasing = record.get('verification_release_boot') == observed['target']['boot_id']
     if not releasing:
         admit_snapshot(observed)
@@ -2367,11 +2664,36 @@ def verify_application(args, tool, record, path, manifest, snapshot):
         require(observed['target']['device_id'] == device_id(serial) and
                 (observed['config'].get('config') or {}).get('enabled', False) is False,
                 'Direct upgrade requires identified, disabled schedule before verification release')
-    if record['operation'] == 'upgrade' and not releasing and not (record.get('direct_bootsel') is True and record.get('saved_baseline') == 'flash'):
+    if record['operation'] == 'upgrade' and (correction or not releasing) and not (record.get('direct_bootsel') is True and record.get('saved_baseline') == 'flash'):
         # Only stable saved representations are compared; boot/pending
         # observations are intentionally separate from durable settings.
-        require(saved_semantics(snapshot) == saved_semantics(observed),
+        expected = saved_semantics(snapshot)
+        if 'signal_transition' in record:
+            require(record['signal_transition'] == 'legacy-to-signal/1' and
+                    preserved_start(manifest) == SIGNAL_START and (correction or not record.get('direct_bootsel')),
+                    'Unknown Signal migration boundary')
+            admit_signal_transition(snapshot)
+            admit_signal_transition(observed)
+            expected = signal_transition_v1(expected)
+        require(json.dumps(expected, sort_keys=True) == json.dumps(saved_semantics(observed), sort_keys=True),
                 'Saved semantic state differs after reboot; keep member in maintenance')
+    if correction and not getattr(args, 'finish_verification', False):
+        with Management(selected(serial, 'application', record['parent'])) as management:
+            require(management.hello['target'] == observed['target'] and
+                    management.get('/api/usb/v1/maintenance')['phase'] == 'verification',
+                    'Correction verification hold is absent')
+        record.update(stage='application_verified_maintenance_held', correction_revision=observed['revision'],
+                      correction_boot=observed['target']['boot_id'],
+                      target=observed['target'], recovery_required=True)
+        save_json(path, record)
+        return dict(record, transaction=str(path),
+                    next='Correction verified. Keep USB connected. To release the hold, use recover with this transaction and --finish-verification.')
+    if correction:
+        with Management(selected(serial, 'application', record['parent'])) as management:
+            phase = management.get('/api/usb/v1/maintenance')['phase']
+            require(management.hello['target'] == observed['target'] and
+                    (phase == 'verification' or (releasing and phase == 'idle')),
+                    'Correction verification hold changed')
     if (path.parent / 'local-build.json').is_file():
         # A developer deployment is not handed off until the next installer can
         # identify it. Keep the verification hold if persisting that identity fails.
@@ -2380,6 +2702,8 @@ def verify_application(args, tool, record, path, manifest, snapshot):
         record.update(stage='application_verified_maintenance_held', target=observed['target'])
         save_json(path, record)
         with Management(selected(serial, 'application', record['parent'])) as management:
+            if correction:
+                require(management.hello['target'] == observed['target'], 'Correction target changed before release')
             phase = management.get('/api/usb/v1/maintenance')['phase']
             require(phase == 'verification' or (releasing and phase == 'idle'),
                     'Postboot verification hold is absent or the boot changed; deliberate recovery required')
@@ -2407,7 +2731,18 @@ def saved_semantics(snapshot):
             require(snapshot['config'].get('contract') is None and type(config['version']) is int and
                     config['version'] in (1, 2), 'Unknown stored configuration projection version')
             del config['version']
-    return {'config': config,
+    retained_cw = {}
+    for group in ('profiles', 'drafts'):
+        profiles = (snapshot.get('message_schedule') or {}).get(group)
+        if profiles is None:
+            continue
+        require(isinstance(profiles, dict) and set(profiles) == {'qrss', 'fskcw', 'dfcw'} and
+                all(value is None or (isinstance(value, dict) and value.get('enabled') is False and
+                    isinstance(value.get('message'), dict) and value['message'].get('mode') == mode)
+                    for mode, value in profiles.items()), 'Invalid saved CW profiles')
+        if any(profiles.values()):
+            retained_cw['cw_' + group] = profiles
+    return {'config': config, **retained_cw,
             'progress_fields': snapshot['progress']['fields'],
             'draft_revision': snapshot['progress']['draft_revision'],
             'hostname': snapshot['hostname'].get('saved'),
@@ -2419,6 +2754,31 @@ def saved_semantics(snapshot):
             # observation, not durable operator state. Configured schedules keep
             # their strict saved suspension comparison.
             'suspended': snapshot['status']['standalone']['suspended'] if config is not None else None}
+
+
+def signal_transition_v1(saved):
+    expected = dict(saved)
+    expected.pop('cw_profiles', None)
+    expected.pop('cw_drafts', None)
+    config = saved['config']
+    if config is not None:
+        require(config.get('enabled') is False and
+                {'station', 'schedules', 'wifi'} <= config.keys(),
+                'Incomplete legacy Signal projection')
+        config = dict(config, station=dict(callsign='', locator='', power_dbm=0),
+                      schedules=[], expires_utc_s=0)
+        config.pop('gray_line', None)
+        if 'gps' in config:
+            require(isinstance(config['gps'], dict) and 'daylight' in config['gps'],
+                    'Incomplete GPS projection')
+            config['gps'] = dict(config['gps'], daylight='always')
+    revision = saved['draft_revision']
+    require(isinstance(revision, str) and re.fullmatch('0|[1-9][0-9]{0,19}', revision) and
+            int(revision) < 2**64 - 1, 'Invalid legacy draft revision')
+    retained = retained_progress(saved['progress_fields'])
+    expected.update(config=config, message_schedule=None, frequency=None,
+                    progress_fields=retained, draft_revision=str(int(revision) + 1) if revision != '0' else '0')
+    return expected
 
 
 def station_free_drive_settings(config):
@@ -2451,6 +2811,20 @@ def admit_control_schema(image, expected):
     require(re.findall(marker, image) == [expected.encode('ascii')],
             'The selected Pico image does not match this WsprryPi build’s settings contract. '
             'Choose a matching Pico image or update WsprryPi.')
+
+
+def admit_signal_transition(snapshot):
+    admit_snapshot(snapshot)
+    config = snapshot['config']
+    require('config' in config and (config['config'] is None or
+            isinstance(config['config'], dict) and config['config'].get('enabled') is False),
+            'Disable WSPR and verify the saved permission before Signal migration')
+    message = snapshot.get('message_schedule')
+    require(isinstance(message, dict) and 'saved' in message and
+            ((message['state'] == 'not_configured' and message['saved'] is None) or
+             (message['state'] == 'paused' and isinstance(message['saved'], dict) and
+              message['saved'].get('enabled') is False)),
+            'Verified disabled CW permission is required before Signal migration')
 
 
 def admit_snapshot(snapshot):
@@ -2501,7 +2875,15 @@ def recover_transaction(args):
     require(path.is_file() and not path.is_symlink() and path.stat().st_size <= 65536 and
             path.stat().st_uid == os.getuid() and path.stat().st_mode & 0o077 == 0,
             'Unsafe recovery transaction record')
+    require(not successor_link(path).exists() and not successor_link(path).is_symlink(),
+            'This transaction has a correction. Use the linked successor transaction.')
     record = decode(path.read_bytes())
+    if getattr(args, 'finish_verification', False):
+        require(record.get('recover_update') is True and record.get('correction_boot') and
+                record.get('recovery_required') is True, 'Only a verified correction may be released')
+    if record.get('recover_update'):
+        check_successor(record, path)
+        require(record.get('recovery_required') is True, 'Correction already completed')
     if record.get('operation') == 'erase':
         require(record.get('schema') == 'wsprrypico-usb-transaction/1' and
                 record.get('serial') == args.device and record.get('installer_version') == INSTALLER_VERSION and
@@ -2516,7 +2898,7 @@ def recover_transaction(args):
             'Incompatible or wrong-board recovery record')
     files, manifest, image = transaction_bundle(path, record)
     protected = record.get('protect_history') is True
-    protected_image = preserved_start(manifest) == HISTORY_START
+    protected_image = preserved_start(manifest) <= HISTORY_START
     unknown_prior = record['operation'] == 'install' and 'protect_history' in record
     require(protected == (protected_image or unknown_prior),
             'Recovery record History storage policy does not match its verified image')
@@ -2539,6 +2921,8 @@ def recover_transaction(args):
     tool = programming_picotool(args)
     with device_lock(args.device):
         board = selected(args.device, parent=record['parent'])
+        if record.get('recover_update') and (record.get('correction_boot') or getattr(args, 'finish_verification', False)):
+            require(board['mode'] == 'application', 'Verified correction requires the same running boot')
         original_stage = record.get('failure_stage', 'failed') if record['stage'] == 'failed' else record['stage']
         record['recovery_attempts'] = record.get('recovery_attempts', 0) + 1
         record['original_failure_stage'] = record.get('original_failure_stage', original_stage)
@@ -2590,6 +2974,8 @@ def continue_migration(args, record, path, manifest, image):
                 snapshot['firmware'] == record['installed_version'] and
                 snapshot['source_revision'] == record['installed_source'][:12], 'Migration preflight identity mismatch')
         admit_snapshot(snapshot)
+        if preserved_start(manifest) == SIGNAL_START:
+            admit_signal_transition(snapshot)
         require(snapshot['config'].get('config') is None or snapshot['config']['config'].get('enabled') is False,
                 'Migration requires a disabled standalone schedule')
         old_manifest, old_image = verify_bundle(read_bundle(path.parent / 'installed'), record['installed_branch'])
@@ -2630,6 +3016,16 @@ def continuation_command(args, result):
     arguments = ['recover', '--transaction', str(Path(result['transaction']).absolute()),
                  '--device', result['serial'], '--board', 'pico2_w', '--yes',
                  '--picotool=' + picotool, '--state-dir', str(args.state_dir.absolute())]
+    if result.get('stage') == 'correction_awaiting_bootsel':
+        arguments[0] = 'recover-update'
+        arguments += ['--branch', args.branch, '--bundle' if args.bundle else '--local-bundle',
+                      str((args.bundle or args.local_bundle).absolute())]
+        if args.source_checkout:
+            arguments += ['--source-checkout', str(args.source_checkout.absolute())]
+        if args.require_control_sha256:
+            arguments += ['--require-control-sha256', args.require_control_sha256]
+    elif result.get('recover_update') and result.get('stage') == 'application_verified_maintenance_held':
+        arguments.append('--finish-verification')
     if getattr(args, 'sudo_picotool', False):
         arguments.append('--sudo-picotool')
     revision = os.environ.get('WSPRRY_PICO_USB_INSTALLER_REVISION', '')
@@ -2798,6 +3194,11 @@ def select_interactive_device(operation, direct=False):
 
 
 def bootsel_callout(args, result):
+    if result.get('stage') in ('correction_awaiting_bootsel', 'application_verified_maintenance_held') and result.get('next'):
+        terminal_paragraph(result['next'])
+        terminal_paragraph('Transaction ' + result['transaction'])
+        terminal_message('\n  ' + continuation_command(args, result) + '\n')
+        return
     if result.get('operation') == 'erase':
         if result.get('stage') == 'complete' and result.get('erase_verified') is True:
             terminal_paragraph('Erase verified: all 4 MiB of flash is blank, including firmware and saved data.\n\n'
@@ -2847,7 +3248,7 @@ def _main(argv=None, schema_bytes=None, *, human=False):
     global SCHEMA_BYTES
     SCHEMA_BYTES = schema_bytes
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation', choices=('discover', 'plan', 'snapshot', 'install', 'upgrade', 'recover', 'erase'))
+    parser.add_argument('operation', choices=('discover', 'plan', 'snapshot', 'install', 'upgrade', 'recover', 'recover-update', 'erase'))
     parser.add_argument('--branch', choices=('main', 'devel'), default='devel')
     choice = parser.add_mutually_exclusive_group()
     choice.add_argument('--version', help='Exact beta/final or CI version, without v (never silently falls back)')
@@ -2883,11 +3284,19 @@ def _main(argv=None, schema_bytes=None, *, human=False):
     parser.add_argument('--source-checkout', type=Path, help='Local Git ancestry proof for a direct BOOTSEL upgrade')
     parser.add_argument('--transaction', type=Path, help='Exact private transaction.json for explicit same-board recovery')
     parser.add_argument('--json-only', action='store_true', help='Emit JSON and disable terminal prompts and guidance (redirected stdout also retains JSON)')
+    parser.add_argument('--finish-verification', action='store_true', help='Release a verified Recover and Update hold on the same boot')
     args = parser.parse_args(argv)
+    args.recover_update = args.operation == 'recover-update'
     args.terminal_ui = human and not args.json_only and sys.stdout.isatty() and sys.stderr.isatty()
     os.umask(0o077)
     managed_tool, recovery_pending, candidate = None, False, None
     try:
+        require(not args.finish_verification or args.operation == 'recover', 'Use recover to finish verification')
+        if args.recover_update:
+            require(args.transaction and args.device and not args.from_transaction and not args.installed_bundle and
+                    not args.initialize_history_storage and (args.bundle or args.local_bundle),
+                    'Recover and Update requires a checked --bundle or --local-bundle, --device and --transaction')
+            args.operation, args.from_transaction = 'upgrade', args.transaction.expanduser().absolute()
         require(not args.software_bootsel or args.operation == 'erase',
                 '--software-bootsel is only supported for erase')
         if args.terminal_ui:
@@ -3035,7 +3444,7 @@ def _main(argv=None, schema_bytes=None, *, human=False):
                                        'Check existing flash before installing. Existing saved data will stop this installation.')
                     terminal_message('')
                 elif args.terminal_ui:
-                    terminal_section('Upgrade firmware')
+                    terminal_section('Recover and Update' if args.recover_update else 'Upgrade firmware')
                 args.picotool = args.picotool or 'picotool'
                 recovery_pending = True
                 result = transaction(args, files, manifest, image, client)
@@ -3066,14 +3475,14 @@ def _main(argv=None, schema_bytes=None, *, human=False):
         # Hardware-changing failures carry a TransactionFailure and their
         # durable recovery flag. A preflight refusal has no new recovery work;
         # tool cleanup still checks every retained transaction independently.
-        recovery_pending = False
-        if isinstance(error, SerialAccessDenied) and args.terminal_ui and args.sudo_prompt and schema_bytes is None:
+        recovery_pending = args.recover_update or args.finish_verification
+        if not recovery_pending and isinstance(error, SerialAccessDenied) and args.terminal_ui and args.sudo_prompt and schema_bytes is None:
             recovery_pending = True
             pending = ({'recovery_required': True, 'transaction': str(args.transaction), 'serial': args.device}
-                       if args.operation == 'recover' else {'recovery_required': False})
+                       if args.operation == 'recover' or args.recover_update else {'recovery_required': False})
             raise SerialAccessRetry(args, pending, error, candidate) from error
         emit_result(args, {'schema': 'wsprrypico-usb-result/1', 'installer_version': INSTALLER_VERSION,
-                           'ok': False, 'error': str(error), 'recovery_required': False,
+                           'ok': False, 'error': str(error), 'recovery_required': recovery_pending,
                            **getattr(error, 'details', {})})
         return 2
     except KeyboardInterrupt:

@@ -14,6 +14,11 @@ std::string solar_document(const SolarSettings& s) {
     out += flag(s.night);
     out += ",\"ordinary_gps\":";
     out += flag(s.ordinary_gps);
+    auto frequency = [](const auto& hz) {
+        return hz ? execution::json::quote(std::to_string(*hz)) : std::string("null");
+    };
+    out += ",\"day_message_nhz\":" + frequency(s.day_message_nhz);
+    out += ",\"night_message_nhz\":" + frequency(s.night_message_nhz);
     out += ",\"windows\":" + serialize_gray_line(s.windows) + ",\"lists\":{";
     for (unsigned i = 0; i < s.lists.size(); ++i) {
         if (i)
@@ -25,7 +30,8 @@ std::string solar_document(const SolarSettings& s) {
 }
 std::optional<SolarSettings> parse_solar_document(execution::json::Value v) {
     using namespace execution::json;
-    if (!fields(v, {"enabled", "day", "night", "ordinary_gps", "windows", "lists"}))
+    if (!fields(v, {"enabled", "day", "night", "ordinary_gps", "windows", "lists",
+                    "day_message_nhz", "night_message_nhz"}))
         return {};
     for (auto key : {"enabled", "day", "night", "ordinary_gps"})
         if (v.get(key)->raw != "true" && v.get(key)->raw != "false")
@@ -38,6 +44,13 @@ std::optional<SolarSettings> parse_solar_document(execution::json::Value v) {
     if (!fields(lists, {"basic", "day", "night", "morning", "evening"}))
         return {};
     SolarSettings s;
+    for (auto name : {"day_message_nhz", "night_message_nhz"}) {
+        const auto value = *v.get(name);
+        if (value.raw == "null") continue;
+        std::uint64_t hz = 0;
+        if (!decimal(value, hz, true) || !hz) return {};
+        (std::string_view(name) == "day_message_nhz" ? s.day_message_nhz : s.night_message_nhz) = hz;
+    }
     s.windows = *windows;
     s.enabled = v.get("enabled")->boolean();
     s.day = v.get("day")->boolean();

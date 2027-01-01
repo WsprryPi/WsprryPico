@@ -9,7 +9,7 @@ namespace {
 constexpr std::string_view alphabet = "0123456789.,: \tacefghklmrwyzACEFGHKLMRWYZ";
 static_assert(alphabet.size() <= 64);
 constexpr auto list_bytes = 2 + (6 * DialList::max_chars + 7) / 8;
-static_assert(4 + 1 + 2 * 17 + 5 * list_bytes <= SolarRecord::maximum);
+static_assert(4 + 1 + 2 * 17 + 16 + 5 * list_bytes <= SolarRecord::maximum);
 struct Writer {
     std::string bytes;
     void number(std::uint64_t v, unsigned n) {
@@ -81,7 +81,9 @@ struct Reader {
 } // namespace
 std::optional<std::string> SolarRecord::encode(const SolarSettings& s) {
     Writer w;
-    w.bytes = "SOL2";
+    if (s.day_message_nhz == 0 || s.night_message_nhz == 0) return {};
+    const bool ordinary = s.day_message_nhz || s.night_message_nhz;
+    w.bytes = ordinary ? "SOL3" : "SOL2";
     w.number(s.enabled | (s.day << 1) | (s.night << 2) | (s.ordinary_gps << 3) |
                  (s.windows.gps << 4),
              1);
@@ -93,6 +95,10 @@ std::optional<std::string> SolarRecord::encode(const SolarSettings& s) {
         w.number(static_cast<std::uint32_t>(p.lower_mdeg), 4);
         w.number(static_cast<std::uint32_t>(p.upper_mdeg), 4);
         w.number(p.message_frequency_nhz.value_or(0), 8);
+    }
+    if (ordinary) {
+        w.number(s.day_message_nhz.value_or(0), 8);
+        w.number(s.night_message_nhz.value_or(0), 8);
     }
     for (unsigned i = 0; i < s.lists.size(); ++i) {
         const auto& list = s.lists[i];
@@ -109,7 +115,7 @@ std::optional<std::string> SolarRecord::encode(const SolarSettings& s) {
     return std::move(w.bytes);
 }
 std::optional<SolarSettings> SolarRecord::decode(std::string_view bytes) {
-    if (bytes.size() > maximum || !bytes.starts_with("SOL2"))
+    if (bytes.size() > maximum || (!bytes.starts_with("SOL2") && !bytes.starts_with("SOL3")))
         return {};
     Reader r{bytes.substr(4)};
     auto flags = r.number(1);
@@ -133,6 +139,11 @@ std::optional<SolarSettings> SolarRecord::decode(std::string_view bytes) {
         if (!r.ok || p->lower_mdeg < -90000 || p->upper_mdeg > 90000 ||
             p->lower_mdeg >= p->upper_mdeg)
             return {};
+    }
+    if (bytes.starts_with("SOL3")) {
+        if (auto hz = r.number(8)) s.day_message_nhz = hz;
+        if (auto hz = r.number(8)) s.night_message_nhz = hz;
+        if (!r.ok || (!s.day_message_nhz && !s.night_message_nhz)) return {};
     }
     for (unsigned i = 0; i < s.lists.size(); ++i) {
         auto text = r.text();

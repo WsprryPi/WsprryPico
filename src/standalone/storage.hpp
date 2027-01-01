@@ -4,6 +4,7 @@
 #include "standalone/config.hpp"
 #include "standalone/message_schedule.hpp"
 #include "standalone/solar.hpp"
+#include "standalone/signal_journal.hpp"
 
 #include <span>
 
@@ -57,8 +58,17 @@ class Store {
   public:
     explicit Store(Flash& flash) : config_(flash, 0, 2048), cursor_(flash, 8192, 256) {}
     bool load(bool reset_recovery = false);
-    bool save(const Config& config);
+    void signal_journal(SignalJournal& journal) { signal_ = &journal; }
+    bool signal_layout() const { return signal_ != nullptr; }
+    bool cw_selected() const {
+        return signal_ && signal_->selection().mode != SignalJournal::Mode::Wspr;
+    }
+    // Saving configuration never implicitly applies or selects a signal profile.
+    bool save(const Config& config) { return save_config(config, Intent::Preserve); }
+    bool apply_wspr(const Config& config) { return save_config(config, Intent::ApplyWspr); }
     const std::optional<SolarSettings>& solar() const { return solar_; }
+    bool can_restore_solar(const SolarSettings& settings) const;
+    bool restore_solar(const SolarSettings& settings);
     bool apply_solar(const SolarSettings& settings);
     SolarRotation& rotation() { return rotation_; }
     // One journal record disables both native schedules without changing their
@@ -86,6 +96,11 @@ class Store {
     const std::optional<MessageSchedule>& message_schedule() const {
         return message_;
     }
+    std::string cw_profiles_json(bool drafts = false) const;
+    std::string signal_selection_json() const;
+    bool can_select(std::string_view mode) const;
+    bool select_signal(std::string_view mode);
+    bool save_cw_draft(const MessageSchedule& draft);
     bool message_in_flight() const {
         return message_in_flight_;
     }
@@ -107,7 +122,7 @@ class Store {
     }
     bool healthy() const;
     std::uint64_t config_sequence() const {
-        return config_.sequence();
+        return signal_ ? signal_->revision() : config_.sequence();
     }
     std::size_t config_offset() const {
         return config_.latest_offset();
@@ -127,10 +142,22 @@ class Store {
 
   private:
     bool fits(std::size_t bytes) const {
-        capacity_refusal_ = bytes > max_state_bytes ? std::optional(bytes) : std::nullopt;
+        capacity_refusal_ = !signal_ && bytes > max_state_bytes ? std::optional(bytes) : std::nullopt;
         return !capacity_refusal_;
     }
     mutable std::optional<std::size_t> capacity_refusal_;
+    SignalJournal* signal_ = nullptr;
+    std::array<std::string, 3> cw_records_, cw_drafts_;
+    void restore_cw_overrides();
+    using Overrides = std::array<std::uint64_t, 4>;
+    std::array<Overrides, 3> cw_overrides_{};
+    bool decode_state(std::string_view state, bool migrating);
+    bool load_signal();
+    enum class Intent { Preserve, ApplyWspr, ApplyCw, SelectCw };
+    bool save_config(const Config&, Intent);
+    bool publish_signal(const std::optional<Config>&, const std::optional<MessageSchedule>&,
+                        const std::optional<SolarSettings>&, logging::Settings,
+                        const hardware::FilterSettings&, bool initialize = false, Intent intent = Intent::Preserve);
     bool append_settings(std::string text);
     std::optional<SolarSettings> solar_;
     SolarRotation rotation_;

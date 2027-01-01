@@ -11,7 +11,7 @@ using namespace wsprrypico::network;
 namespace {
 std::uint64_t now_ms = 0;
 tcp_pcb listener;
-unsigned freed_packets = 0;
+unsigned freed_packets = 0, received_bytes = 0;
 bool bind_fails = false, listen_fails = false, new_fails = false;
 void check(bool condition) {
     if (!condition)
@@ -78,7 +78,8 @@ err_t tcp_write(tcp_pcb* pcb, const void* data, u16_t count, int flags) {
 err_t tcp_output(tcp_pcb*) {
     return ERR_OK;
 }
-void tcp_recved(tcp_pcb* pcb, u16_t) {
+void tcp_recved(tcp_pcb* pcb, u16_t count) {
+    received_bytes += count;
     check(!pcb->closed);
 }
 u16_t pbuf_copy_partial(const pbuf* packet, void* out, u16_t count, u16_t offset) {
@@ -170,16 +171,24 @@ void slow_upload() {
     tcp_pcb phone, mac, third;
     h.accept(phone);
     h.accept(mac);
-    h.accept(third, false);
+    // lwIP ignores another SYN while both tasks hold backlog credit.
+    check(pending_accepts == 2);
+    h.accept(third, false); // Defensive check for an unexpected extra callback.
     h.receive(phone, "POST /post HTTP/1.1\r\nHost: pico.local\r\nContent-Length: 4096\r\n\r\n" +
                          std::string(1024, 'a'));
     h.request(mac);
     h.complete(mac);
     check(h.server.connections() == 1 && h.handled.size() == 1 && h.finished.size() == 1);
+    check(pending_accepts == 1);
+    tcp_pcb retry;
+    h.accept(retry);
     h.receive(phone, std::string(3072, 'a'));
     h.complete(phone);
     check(h.handled.size() == 2 && h.handled[0] != h.handled[1]);
     check(h.input.expired() && h.server.pending_bytes() == 0);
+    h.request(retry);
+    h.complete(retry);
+    check(!pending_accepts && !retry.aborted);
 }
 void stalled_output() {
     Harness h;
@@ -281,6 +290,7 @@ void failures() {
         if (mode == 0) { // FIN cannot acknowledge queued data.
             check(phone.receive(phone.arg, &phone, nullptr, ERR_OK) == ERR_ABRT);
         } else if (mode == 1) { // lwIP error owns PCB destruction.
+            tcp_backlog_accepted(&phone); // Simulate lwIP PCB teardown.
             phone.closed = true;
             phone.error(phone.arg, ERR_ABRT);
         } else if (mode == 2) {
@@ -307,7 +317,7 @@ void failures() {
         }
         if (mode != 5)
             h.complete(mac);
-        check(h.finished.size() == 2);
+        check(!pending_accepts && h.finished.size() == 2);
         check(h.finished.at(token) == (mode == 3 || mode == 4));
     }
 }
@@ -389,13 +399,39 @@ void parser_and_pressure() {
     tcp_pcb phone, mac;
     h.accept(phone);
     h.accept(mac);
+    h.receive(phone, "GET / HTTP/1.1\r\nHost: ");
     h.request(mac); // Its parsed request predates the low-memory condition.
     wsprrypico::execution::available_memory = []() -> std::size_t { return 32768; };
-    h.receive(phone, "POST /post HTTP/1.1\r\nHost: x\r\nContent-Length: 4096\r\n\r\n");
-    check(phone.aborted && h.handled.empty());
+    const char tail[] = "pico.local\r\n\r\n";
+    pbuf packet{sizeof(tail) - 1, tail};
+    const auto before = freed_packets;
+    const auto credit = received_bytes;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        check(phone.receive(phone.arg, &phone, &packet, ERR_OK) == ERR_MEM);
+        check(received_bytes == credit);
+        check(freed_packets == before && !phone.closed && h.handled.empty());
+    }
     h.complete(mac);
     wsprrypico::execution::available_memory = nullptr;
-    check(h.handled.size() == 1 && h.server.connections() == 0);
+    check(phone.receive(phone.arg, &phone, &packet, ERR_OK) == ERR_OK);
+    check(freed_packets == before + 1);
+    check(received_bytes == credit + packet.tot_len);
+    h.complete(phone);
+    check(h.handled.size() == 2 && h.server.connections() == 0);
+
+    tcp_pcb blocked;
+    h.accept(blocked);
+    wsprrypico::execution::available_memory = []() -> std::size_t { return 32768; };
+    now_ms += PicoHttpServer::timeout_ms - 1;
+    pbuf held{sizeof(tail) - 1, tail};
+    check(blocked.receive(blocked.arg, &blocked, &held, ERR_OK) == ERR_MEM);
+    h.server.poll();
+    check(!blocked.closed);
+    ++now_ms;
+    h.server.poll();
+    check(blocked.aborted && !pending_accepts && h.handled.size() == 2);
+    wsprrypico::execution::available_memory = nullptr;
+
     // Already reserved body pages must remain usable below header workspace.
     tcp_pcb reserved;
     h.accept(reserved);

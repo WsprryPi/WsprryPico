@@ -31,7 +31,7 @@
         !['configured','enabled','storage_healthy','reboot_required','suspended','frequency_required','wspr_pair_pending'].every(k=>typeof s[k]==='boolean') ||
         !Array.isArray(s.schedules)||s.schedules.length>8 || !s.schedules.every(x=>Number.isInteger(x.period_s)&&x.period_s>0&&Number.isInteger(x.phase_s)&&x.phase_s>=0&&x.phase_s<x.period_s) ||
         !Number.isSafeInteger(s.expires_utc_s)||s.expires_utc_s<0 || !(s.schedule_dial_frequency_nhz===null||decimal(s.schedule_dial_frequency_nhz)) ||
-        !root.WsprryMessageSchedule?.valid({schema:'message-schedule',target:v.target,writable:false,...m},v.target) ||
+        !root.WsprryMessageSchedule?.validStatus({schema:'message-schedule',target:v.target,writable:false,...m},v.target) ||
         !(v.next_wspr_start_utc_ns===null||decimal(v.next_wspr_start_utc_ns))) return false;
     if (a===null) return v.job.job_id===null;
     if (!v.job.job_id || !keys(a,'mode,duration_ns,start_utc_ns,event_count,frequencies_nhz,frequencies_truncated,message') || typeof a.mode!=='string'||a.mode.length>32||

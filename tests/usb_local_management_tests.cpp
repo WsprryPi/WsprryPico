@@ -184,6 +184,118 @@ provisioning::ConsumerProfile legacy_consumer() {
     profile.request_sha256 = std::string(64, 'a');
     return profile;
 }
+void migrated_station_application() {
+    for (const std::string_view route : {"progress", "progress-i2c", "station", "merge"})
+        for (const auto carrier : {network::ManagementCarrier::ConsumerStation,
+                                   network::ManagementCarrier::ConsumerAp,
+                                   network::ManagementCarrier::UsbPhysical}) {
+            Test t;
+            REQUIRE(t.profiles.select(provisioning::ProfileSource::ConsumerProfile,
+                                      provisioning::serialize_consumer_profile(legacy_consumer())));
+            REQUIRE(t.runtime.load(t.profiles, device, provisioning::BuildBundleState::Absent));
+            auto prior = *standalone::parse_config(config);
+            prior.manual_correction_ppb = 123;
+            prior.gpio_drive_ma = 12;
+            // Exercise the nested GPS / Si5351 / filter pin validation path
+            // during the first station promotion after Signal migration.
+            if (route == "progress-i2c") {
+                prior.pins.engine = hardware::PinPlan::Engine::I2c;
+                prior.pins.rf.reset();
+                prior.pins.i2c_pair = 1;
+                auto& si = prior.si5351.emplace();
+                si.synthesis.reference_hz = 25000000;
+                si.synthesis.reference = rf::si5351::Reference::ExternalXa;
+                si.synthesis.loopback = rf::si5351::Output::Clk2;
+                si.loopback_input = 7;
+                prior.gps.emplace().enabled = true;
+            }
+            REQUIRE(t.f.store.save(prior));
+            FixtureFlash<standalone::flash_layout::signal_size> media;
+            standalone::SignalJournal journal(media);
+            t.f.store.signal_journal(journal);
+            REQUIRE(t.f.store.load());
+            t.runtime.use_signal_station();
+            standalone::MessageSchedule cw;
+            cw.message.job_id = std::string(32, '0');
+            cw.message.mode = "qrss";
+            cw.message.text = "E";
+            cw.message.mark_frequency_nhz = 10140000000000000ULL;
+            cw.message.dot_ns = cw.message.intra_gap_ns = 1000000000;
+            cw.message.dash_ns = cw.message.character_gap_ns = 3000000000ULL;
+            cw.message.word_gap_ns = 7000000000ULL;
+            cw.message.allow_frequency_adjustment = true;
+            const bool selected_cw = carrier == network::ManagementCarrier::ConsumerStation;
+            if (selected_cw)
+                REQUIRE(t.f.store.save_message_schedule(cw));
+            const auto profile = t.profiles.data();
+            const auto before = *t.runtime.overlay(*t.f.store.config());
+            REQUIRE(before.callsign.empty() && !before.enabled && before.schedules.empty());
+            const auto caps = t.request("GET", "/api/control/v1/capabilities");
+            REQUIRE(caps.body_text().find(R"("station_live_apply":true)") != std::string::npos);
+            const auto fields =
+                execution::json::parse(R"({"callsign":"AA0NT","locator":"EM18IG","power_dbm":20})");
+            REQUIRE(fields && t.progress.save(*fields, std::string(64, 'b')));
+            REQUIRE(t.f.store.config()->callsign.empty());
+            network::HttpRequest apply;
+            apply.method = "POST";
+            apply.path = "/api/control/v1/progress/apply";
+            apply.body =
+                t.envelope("progress", "application",
+                           "{\"draft_revision\":\"" + std::to_string(t.progress.sequence()) +
+                               "\",\"domain\":\"station\"}");
+            const std::string station = R"({"callsign":"AA0NT","locator":"EM18IG","power_dbm":20})";
+            if (route == "station") {
+                apply.method = "PUT";
+                apply.path = "/api/control/v1/station";
+                apply.body = t.envelope("station", "station", station);
+            } else if (route == "merge") {
+                apply.path = "/api/control/v1/config/update";
+                apply.body = configuration_update("{\"station\":" + station + "}",
+                                                  t.f.service.status().boot_id);
+            }
+            apply.headers = {{"host", "127.0.0.1"},
+                             {"origin", "https://127.0.0.1"},
+                             {"content-type", "application/json"},
+                             {"x-wsprrypico-request", "1"},
+                             {"if-match", t.f.api.revision()}};
+            const auto submit = [&](auto source) {
+                if (source == network::ManagementCarrier::UsbPhysical)
+                    return t.request(apply.method, apply.path, apply.body, apply.headers.at("if-match"));
+                return t.f.api.handle(network_test::control_request(apply), "network-consumer",
+                                      "127.0.0.1", 101, source);
+            };
+            REQUIRE(submit(network::ManagementCarrier::EngineeringStation).status == 409);
+            if (route == "progress" && carrier != network::ManagementCarrier::UsbPhysical) {
+                const auto original = apply;
+                auto combined = before;
+                combined.callsign = "AA0NT";
+                combined.locator = "EM18IG";
+                combined.power_dbm = 20;
+                combined.gpio_drive_ma = 8;
+                combined.manual_correction_ppb = 0;
+                apply.path = "/api/control/v1/config/update";
+                apply.body = configuration_update(standalone::serialize_config(combined, true),
+                                                  t.f.service.status().boot_id);
+                REQUIRE(submit(carrier).status == 409);
+                REQUIRE(t.f.store.config()->callsign.empty());
+                apply = original;
+            }
+            REQUIRE(submit(carrier).status == 200);
+            REQUIRE(submit(carrier).status == 412);
+            auto expected = before;
+            expected.callsign = "AA0NT";
+            expected.locator = "EM18IG";
+            expected.power_dbm = 20;
+            REQUIRE(t.f.store.config() == expected);
+            REQUIRE(t.profiles.data() == profile);
+            REQUIRE(t.f.store.load() && t.f.store.config() == expected);
+            REQUIRE(t.f.store.cw_selected() == selected_cw);
+            if (selected_cw)
+                REQUIRE(t.f.store.message_schedule() &&
+                        standalone::serialize_message_schedule(*t.f.store.message_schedule()) ==
+                            standalone::serialize_message_schedule(cw));
+        }
+}
 void legacy_station_migration() {
     Test t;
     auto profile = legacy_consumer();
@@ -440,6 +552,7 @@ void profile_power_cuts() {
 int main() {
     blank_usb_workflow();
     preserves_state_and_network_policy();
+    migrated_station_application();
     legacy_station_migration();
     engineering_network_preserves_trust();
     saved_progress_explicit_usb_application();

@@ -21,7 +21,7 @@ def block(address, workaround=False):
 
 
 class ImageTests(unittest.TestCase):
-    def test_current_linker_regions_end_at_history(self):
+    def test_current_linker_regions_end_at_signal(self):
         cmake = Path(__file__).resolve().parents[1] / 'cmake'
         for layout in ('standalone_link', 'gp14_robustness_link'):
             with self.subTest(layout=layout):
@@ -47,9 +47,9 @@ class ImageTests(unittest.TestCase):
                 validate_uf2(block(address), application_end=0x103F0000)
 
     def test_separate_application_journal_and_boot_regions(self):
-        validate_uf2(block(0x103E9F00) + block(0x10FFFF00, True))
+        validate_uf2(block(0x103D9F00) + block(0x10FFFF00, True))
         # Reject boundary crossings, writes to reserved storage, and relocated boot blocks.
-        for address in (0x103E9F01, 0x103EA000, 0x103EB000, 0x103EC000, 0x103EE000,
+        for address in (0x103D9F01, 0x103DA000, 0x103E9F01, 0x103EA000, 0x103EB000, 0x103EC000, 0x103EE000,
                         0x103F0000, 0x103F2000, 0x103F3000, 0x103F4000, 0x103F5000, 0x103F6000,
                         0x103F7000, 0x103F8000,
                         0x103FB000, 0x103FC000,
@@ -57,6 +57,9 @@ class ImageTests(unittest.TestCase):
             for workaround in (False, True):
                 with self.assertRaises(ValueError):
                     validate_uf2(block(address, workaround))
+        for sector in range(0x103DA000, 0x103EA000, 4096):
+            with self.subTest(sector=hex(sector)), self.assertRaises(ValueError):
+                validate_uf2(block(0x103D9F00) + block(sector))
         bad = block(0x10FFFF00, True)
         bad[32] ^= 1
         with self.assertRaises(ValueError):
