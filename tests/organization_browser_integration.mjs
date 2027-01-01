@@ -191,7 +191,7 @@ try {
     await until(()=>cdp.evaluate('localAuthenticated && online && !busy'),'login');
     const jumpRequests=requests.length;
     const initialHash=await cdp.evaluate('location.hash');
-    for(const id of ['radio-settings','time-calibration','message-section']) {
+    for(const id of ['station-identity','radio-settings','time-calibration','message-section']) {
       await cdp.evaluate(`{const section=document.getElementById('${id}');section.open=false;const summary=section.querySelector('summary');summary.scrollIntoView({block:'center'});summary.focus();}`);
       await cdp.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'});
       await cdp.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});

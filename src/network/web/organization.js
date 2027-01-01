@@ -118,17 +118,17 @@
   };
   const station = $('station-area'), wifi = $('wifi-host-area');
   const sections = new Map([
-    ['radio-settings','station'],['message-section','station'],['advanced-scheduling','station'],['time-calibration','station'],['radio-pins','station'],
+    ['station-identity','station'],['radio-settings','station'],['message-section','station'],['advanced-scheduling','station'],['time-calibration','station'],['radio-pins','station'],
     ['field-access','wifi-host'],['wifi-settings','wifi-host'],['pico-password-section','wifi-host'],['hostname-section','wifi-host'],
     ['connection-section','wifi-host'],['wifi-advanced','wifi-host'],['saved-settings','station'],['device-diagnostics','station']
   ]);
   const aliases = new Map([
-    ['hostname-form','hostname-section'],['station-identity','radio-settings'],
-    ['engineering-station-form','radio-settings'],['consumer-station-form','radio-settings'],
+    ['hostname-form','hostname-section'],['station-identity-heading','station-identity'],
+    ['engineering-station-form','station-identity'],['consumer-station-form','station-identity'],
     ['radio-settings-heading','radio-settings'],['job-heading','message-section'],
-    ['station-area','radio-settings'],['wifi-host-area','wifi-settings']
+    ['station-area','station-identity'],['wifi-host-area','wifi-settings']
   ]);
-  const setupSection = () => (consumerAttempt?.kind || setupResultKind) === 'network' ? 'wifi-settings' : 'radio-settings';
+  const setupSection = () => (consumerAttempt?.kind || setupResultKind) === 'network' ? 'wifi-settings' : 'station-identity';
   const pendingSection = () => consumerAttempt ? setupSection() : returnReceipt ? 'hostname-section' : 'saved-settings';
   const receipt = () => /^#(?:save|hostname-return)=/.test(location.hash);
   const stateKey = 'wsprrypicoPresentation';

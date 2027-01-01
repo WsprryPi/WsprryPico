@@ -208,7 +208,7 @@ try {
     await until(()=>cdp.evaluate(`typeof busy!=="undefined" && !busy && savedProgress.data.station_complete && savedProgress.data.station.power_dbm===0`),'network-only complete draft');
     await capture('network-complete-draft');
     await cdp.send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
-    await cdp.evaluate(`document.documentElement.style.zoom='2';document.getElementById('radio-settings').open=true;document.getElementById('progress-station-status').scrollIntoView()`);
+    await cdp.evaluate(`document.documentElement.style.zoom='2';document.getElementById('station-identity').open=true;document.getElementById('progress-station-status').scrollIntoView()`);
     assert.equal(await cdp.evaluate('document.documentElement.scrollWidth>innerWidth'),false,'200% zoom horizontal overflow');
     await cdp.evaluate(`document.documentElement.style.zoom=''`);
     await click('apply-station-progress');

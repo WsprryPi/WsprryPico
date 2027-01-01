@@ -116,7 +116,15 @@ try {
     pass('local shared favicon bytes, browser decoding and repeat delivery before login');
     await until(()=>evaluate('!!settingsLoadedBoot && !busy'),'automatic settings loaded');
     assert.equal(await evaluate('document.getElementById("radio-result-reveal").hidden'),true,'normal startup has no settings-result link');
-    assert.deepEqual(await evaluate(`[...document.querySelectorAll('#station-area [data-operator-section]')].slice(0,3).map(e=>e.id)`),['radio-settings','message-section','advanced-scheduling'],'configuration sections follow the requested order');
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('#station-area [data-operator-section]')].slice(0,4).map(e=>e.id)`),['station-identity','radio-settings','message-section','advanced-scheduling'],'configuration sections follow the requested order');
+    for (const [id,title,controls] of [
+      ['station-identity','Station ID',['consumer-station-form','engineering-station-form','station-save-result']],
+      ['radio-settings','Signal Setup',['signal-editor','signal-select','wspr-editor']]
+    ]) {
+      assert.equal(await evaluate(`document.querySelector('#${id} > summary span').textContent`),title);
+      for (const control of controls)
+        assert.equal(await evaluate(`document.getElementById('${control}').closest('[data-operator-section]').id`),id,control);
+    }
     assert.equal(await evaluate(`document.querySelector('#message-section > summary span').textContent`),'CW Configuration');
     assert.equal(await evaluate(`document.getElementById('gray-line-controls').closest('[data-operator-section]').id`),'advanced-scheduling');
     await section('time-calibration');await capture('time-calibration');
@@ -228,7 +236,7 @@ try {
     await evaluate('history.forward()');await until(()=>evaluate('document.getElementById("wifi-settings").open'),'receipt Forward section');
     await evaluate('globalThis.sectionReloadMarker=true');await send('Page.reload');
     await until(()=>evaluate('!globalThis.sectionReloadMarker && typeof localIdentity!=="undefined" && !!localIdentity && !busy').catch(navigationTransient),'new document receipt reload');
-    assert.equal(await evaluate('document.getElementById("radio-settings").open'),true);
+    assert.equal(await evaluate('document.getElementById("station-identity").open'),true);
     assert.equal(await evaluate('document.getElementById("consumer-setup").closest("#station-identity")!==null'),true);
     assert.equal(await evaluate('location.hash'),receipt);
     pass('receipt bytes and unrelated History data survive section/Top, reload exposes recovery');

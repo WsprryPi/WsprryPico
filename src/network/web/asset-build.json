@@ -45,10 +45,10 @@
     },
     "organization.min.js": {
       "inputs": {
-        "organization.js": "1eea0a65e5ba10f9f9644271ea7b612dfddb6f9882620a13c13a950b39819925"
+        "organization.js": "18b2d1df99570077f425937b16364e6c06ab23a957a391e6024ea9d5182abf59"
       },
-      "sha256": "fddd83ebe13cc3d393920141f5f51523b47eddb79b4fe25bd625a07af490f0ff",
-      "bytes": 13907
+      "sha256": "26e645fa2e3104e21b54184ad83c4ba37fa53c33513a85e8519bbb66a8477752",
+      "bytes": 13956
     }
   }
 }
