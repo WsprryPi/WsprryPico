@@ -970,7 +970,8 @@ def verify_local(files):
              (('wsprrypico-local-build/1', 1, '103ee000'), ('wsprrypico-local-build/1', 1, '103f0000'),
               ('wsprrypico-local-build/2', 2, '103ec000'), ('wsprrypico-local-build/3', 3, '103ea000'),
               ('wsprrypico-local-build/4', 4, '103da000')) and meta['board'] == 'pico2_w' and
-            (meta['variant'] == 'normal' or (meta['usb_update_contract'] in (2, 3) and meta['variant'] in ('inhibited','si5351-engineering'))) and meta['version'] == '0.0.0-devel' and
+            (meta['variant'] == 'normal' or
+             (meta['usb_update_contract'] in (2, 3, 4) and meta['variant'] in ('inhibited', 'si5351-engineering'))) and meta['version'] == '0.0.0-devel' and
             re.fullmatch(HEX40, source['revision']) and type(source['dirty']) is bool and
             re.fullmatch(HEX64, source['inputs_sha256']) and
             source['identity'] in (source['revision'][:12], source['revision'][:12] + '-dirty') and

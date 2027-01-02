@@ -1346,6 +1346,21 @@ void history_run(std::string_view pi, std::string call, std::string grid, char b
                                             : execution::CorrectionBackend::Direct;
     standalone::FrequencyPolicyEngine policy(engine, store, 100000 * second, 160000000 * second);
     const time::gps::Calibration learned{synth ? -20000 : 20000, 1000, 30*second, 20*second, 1};
+    if (boot == 'd' || boot == 'a') {
+        const time::gps::Calibration five{-80, 40021, 30*second, 5*second, 7, true};
+        const auto selection = [&] {
+            return execution::json::parse(policy.calibration_status(35*second))->get("reason")->string() ==
+                "gps_calibrated";
+        };
+        policy.gps_calibration(five, 35*second, true, false);
+        CHECK(!selection());
+        policy.gps_calibration(five, 35*second, true, false, true);
+        CHECK(selection() == synth);
+        policy.gps_calibration(five, 35*second, true, true, true);
+        CHECK(!selection());
+        policy.gps_calibration(five, 35*second, false, false, true);
+        CHECK(!selection());
+    }
     policy.gps_calibration(learned, 35*second, true, false);
     execution::JobService service(clock, policy, identity);
     service.completion_observer(+[](const execution::Job& job, std::uint64_t occurrence,

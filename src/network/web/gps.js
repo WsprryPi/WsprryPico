@@ -63,14 +63,15 @@
     }
     return true;
   }
-  function validCalibration(v) {
+  function validCalibration(v,synthesizer=false) {
     if (v===null) return true;
     if (!keys(v,'oscillator_error_ppb,uncertainty_ppb,observed_raw_ns,age_ns,span_ns,generation,fresh') ||
         !integer(v.oscillator_error_ppb,-100000,100000) || !integer(v.uncertainty_ppb,1,4294967295) ||
         typeof v.fresh!=='boolean') return false;
     return ['observed_raw_ns','age_ns','span_ns','generation'].every(k=>decimal(v[k])) &&
       BigInt(v.observed_raw_ns)>0n && BigInt(v.generation)>0n && (!v.fresh || v.uncertainty_ppb<=100001) &&
-      BigInt(v.span_ns)>=10000000000n && BigInt(v.span_ns)<=60000000000n &&
+      ((synthesizer===true && v.span_ns==='5000000000') ||
+       (BigInt(v.span_ns)>=10000000000n && BigInt(v.span_ns)<=60000000000n)) &&
       BigInt(v.observed_raw_ns)+BigInt(v.age_ns)<=18446744073709551615n;
   }
   function validRuntime(v) {
@@ -90,7 +91,7 @@
        typeof v.position.locator!=='string' || v.position.locator!==locator(v.position) ||
        !decimal(v.position.observed_raw_ns) || v.position.observed_raw_ns==='0' || !decimal(v.position.age_ns) ||
        BigInt(v.position.observed_raw_ns)+BigInt(v.position.age_ns)>18446744073709551615n))return false;
-    return validCalibration(v.timer_calibration) && validCalibration(v.synthesizer_calibration);
+    return validCalibration(v.timer_calibration) && validCalibration(v.synthesizer_calibration,true);
   }
   function readback(input,target) {
     if(!object(input) || !keys(target,'scope,device_id,boot_id'))return false;

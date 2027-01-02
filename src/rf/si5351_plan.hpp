@@ -32,6 +32,8 @@ struct Configuration {
     Output transmit = Output::Clk0;
     std::optional<Output> loopback; // nullopt is None, never CLK0.
     unsigned drive_ma = 2;
+    // Internal engineering image choice only, never serialized.
+    bool pio_feedback = false;
 };
 struct Divider {
     bool operator==(const Divider&) const = default;

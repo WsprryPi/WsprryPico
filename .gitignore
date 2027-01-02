@@ -43,6 +43,7 @@ CMakeUserPresets.json
 *.map
 *.dis
 *.pio.h
+!tests/clk2_sdk/clk2_pps.pio.h
 
 # Local SDK/toolchain checkouts; do not hide a future vendored dependency tree
 /pico-sdk/

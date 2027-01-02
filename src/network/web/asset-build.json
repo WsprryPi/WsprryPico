@@ -8,9 +8,9 @@
       "inputs": {
         "locked-controls.js": "17d657eb75f51f840f320fefd8cc6c7f98ee2ca9fb36d42b741b7b05ad091320",
         "submission.js": "aa43e47fe56d85ab10164e90e2a8f9c95ffa18e5c22fb59fea407fb313d526fd",
-        "control-contract.js": "0624a229b889899c840a4c880dff444893877606add8dfb623dbed6c8a93c50a",
+        "control-contract.js": "5756b574b8b4c1e144181838b4881cbe77a034f2f3bbddf50dfeaab5f1296f4a",
         "si5351.js": "f9b4b7572cb60fb62b1c9ba91d95773235901ea52ac47feda5d15ac43f9f192a",
-        "gps.js": "ab5839bce455ff95dec3eda6e0bbc33bd9d67e411fa8679493b067e1803c234a",
+        "gps.js": "b6fc0eff5921e4e1e2cef4a238b327cd2868886ecd8c2d23e51b859116681792",
         "gray-line.js": "75297776def633c98645be73ab45dd7824c2a1e4aa1bfc7d29885b60a8f85a6d",
         "udp-logging.js": "c75a07a806f16007424d530f8983beaff6a77d14dfbe440cdd159b1f28ceae0b",
         "operations.js": "f09c409571dc35c2bd759628a2f15f11ca60418fcfc9427355932a783660e12c",
@@ -26,8 +26,8 @@
         "message-schedule.js": "34a3d151f2cee0611e1db4ae002b64d2b446ad351a124156e6cdb9cd36402493",
         "app.js": "0ac21f97915223ba966baab1370cdbe3f40177436af3f2f0f8912c53daef53b2"
       },
-      "sha256": "4cded3492077fc833c95f16a5516aa327e3bec0b4151617b07e36095e705edd8",
-      "bytes": 396382
+      "sha256": "dc88b6abd185dab111efc81d23fe1dcb27629869a3b823d2838a8c169a31618b",
+      "bytes": 396426
     },
     "config-validation.min.js": {
       "inputs": {

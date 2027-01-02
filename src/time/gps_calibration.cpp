@@ -21,8 +21,21 @@ std::optional<Calibration> estimate(long double actual, long double nominal,
                        end.raw_ns, span, generation};
 }
 } // namespace
+std::string calibration_json(const std::optional<Calibration>& value, std::uint64_t now,
+                             std::uint64_t maximum_age) {
+    if (!value)
+        return std::string("null");
+    return "{\"oscillator_error_ppb\":" + std::to_string(value->oscillator_error_ppb) +
+           ",\"uncertainty_ppb\":" + std::to_string(value->uncertainty_at(now)) +
+           ",\"observed_raw_ns\":\"" + std::to_string(value->observed_raw_ns) + "\",\"age_ns\":\"" +
+           std::to_string(now >= value->observed_raw_ns ? now - value->observed_raw_ns : 0) +
+           "\",\"span_ns\":\"" + std::to_string(value->span_ns) + "\",\"generation\":\"" +
+           std::to_string(value->generation) +
+           "\",\"fresh\":" + (value->fresh(now, maximum_age) ? "true}" : "false}");
+}
 bool Calibration::fresh(std::uint64_t now, std::uint64_t maximum_age) const {
-    return generation && span_ns >= 10 * second && uncertainty_ppb &&
+    const bool duration = span_ns >= 10 * second || (pio_count && span_ns == 5 * second);
+    return generation && duration && uncertainty_ppb &&
            uncertainty_at(now) <= 100'001 && now >= observed_raw_ns &&
            now - observed_raw_ns <= maximum_age;
 }

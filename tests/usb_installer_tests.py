@@ -1088,6 +1088,15 @@ class InstallerTests(unittest.TestCase):
 
         manifest, _ = verify()
         self.assertEqual(installer.preserved_start(manifest), installer.SIGNAL_START)
+        engineering, _ = verify(variant='si5351-engineering')
+        self.assertEqual(engineering['developer_variant'], 'si5351-engineering')
+        self.assertEqual(installer.preserved_start(engineering), installer.SIGNAL_START)
+        inhibited, _ = verify(variant='inhibited')
+        self.assertEqual(inhibited['developer_variant'], 'inhibited')
+        self.assertEqual(installer.preserved_start(inhibited), installer.SIGNAL_START)
+        for variant in ('inhibit', 'si5351-automatic'):
+            with self.assertRaises(installer.Refusal):
+                verify(variant=variant)
         for key, value in [('schema', 'wsprrypico-local-build/3'), ('schema', 'wsprrypico-local-build/5'),
                            ('usb_update_contract', 3), ('usb_update_contract', 5), ('usb_update_contract', 4.0),
                            ('application_end', '103ea000'), ('extra', True)]:

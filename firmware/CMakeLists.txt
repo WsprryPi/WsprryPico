@@ -68,6 +68,8 @@ foreach(image IN LISTS wsprry_application_images)
         target_sources(${image} PRIVATE ../src/rf/pico/worker.cpp)
         if(image STREQUAL "WsprryPico-Si5351Engineering")
             target_compile_definitions(${image} PRIVATE WSPRRY_PICO_SI5351_ENGINEERING=1)
+            pico_generate_pio_header(${image} ${CMAKE_SOURCE_DIR}/src/rf/pico/clk2_pps.pio)
+            target_compile_definitions(${image} PRIVATE WSPRRY_PICO_PPS_REPLAY=1)
         else()
             target_compile_definitions(${image} PRIVATE
                 WSPRRY_PICO_SI5351_ENGINEERING=$<BOOL:${WSPRRY_PICO_SI5351_ENGINEERING}>)

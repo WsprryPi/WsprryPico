@@ -2,7 +2,7 @@
 #pragma once
 #include <cstddef>
 #include <string_view>
-#define WSPRRY_PICO_CONTROL_SCHEMA_SHA256 "cb83c5a7eb466923bb21aad21f9367806798f9a667fb6c4640152b37989e42e0"
+#define WSPRRY_PICO_CONTROL_SCHEMA_SHA256 "694a5bf39e7960dc0654195bd27f9567a27fe5a4872797686c916a2caa92e18a"
 namespace wsprrypico::network {
 inline constexpr std::string_view control_contract = "Wsprry-Control/1";
 inline constexpr std::string_view control_prefix = "/api/control/v1/";

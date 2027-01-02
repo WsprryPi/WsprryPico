@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "time/gps.hpp"
+#include <string>
 
 namespace wsprrypico::time::gps {
 struct CycleSnapshot {
@@ -14,11 +15,15 @@ struct Calibration {
     std::int32_t oscillator_error_ppb = 0;
     std::uint32_t uncertainty_ppb = 0;
     std::uint64_t observed_raw_ns = 0, span_ns = 0, generation = 0;
+    // Internal provenance. Never infer a PIO measurement from duration alone.
+    bool pio_count = false;
     // Engineering holdover allowance: 50 ppm of additional frequency error
     // per hour without a new measurement. This is not an oscillator guarantee.
     std::uint32_t uncertainty_at(std::uint64_t now) const;
     bool fresh(std::uint64_t now, std::uint64_t maximum_age_ns) const;
 };
+std::string calibration_json(const std::optional<Calibration>& value, std::uint64_t now,
+                             std::uint64_t maximum_age);
 class PpsCalibration {
   public:
     // All observations must already have valid PPS-to-UTC association. Count

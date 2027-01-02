@@ -1,0 +1,26 @@
+; SPDX-License-Identifier: MIT
+; GP7 input base. GPS configures INOVER so PPS is active high internally.
+; Require an inactive sample before the first active transition. Every
+; clock path decrements X exactly once, including the zero fall-through.
+.program clk2_pps
+inactive:
+    jmp pin inactive
+low:
+    wait 0 pin 0
+    wait 1 pin 0
+    jmp pin rise
+    jmp x-- low
+    jmp low
+rise:
+    mov isr, x
+    push noblock
+    jmp x-- high
+high:
+    wait 0 pin 0
+    wait 1 pin 0
+    jmp pin still_high
+    jmp x-- low
+    jmp low
+still_high:
+    jmp x-- high
+    jmp high

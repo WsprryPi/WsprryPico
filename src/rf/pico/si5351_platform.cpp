@@ -104,12 +104,24 @@ void PicoExecutionPlatform::cutoff(unsigned alarm) {
     (void)self->set_gate(false);
 }
 bool PicoExecutionPlatform::pause_reference(std::uint64_t deadline) {
+    if (settings_.synthesis.pio_feedback)
+        published_epoch_.store(0);
     return monitor_.pause(deadline);
 }
 void PicoExecutionPlatform::service_reference(bool permitted) {
+    if (permitted && settings_.synthesis.pio_feedback &&
+        handoff.hold([this] { return pause_reference(now_ns() + 5'000'000); }))
+        return;
     monitor_.service(permitted);
+    if (settings_.synthesis.pio_feedback) {
+        if (!monitor_.measuring())
+            published_epoch_.store(0);
+        else if (!published_epoch_.load() && epoch_ != UINT32_MAX)
+            published_epoch_.store(++epoch_);
+    }
 }
 void PicoExecutionPlatform::inhibit_reference() {
+    published_epoch_.store(0);
     monitor_.inhibit();
 }
 } // namespace wsprrypico::rf::si5351

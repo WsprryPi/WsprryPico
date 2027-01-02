@@ -146,7 +146,10 @@ execution::PrepareResult FrequencyPolicyEngine::prepare_job(const execution::Job
             (!event.frequency_nhz || frequency_refusal(*event.frequency_nhz, qualified_test_tone)))
             return {};
     }
-    const auto selected = pair_frozen_ && frozen_ ? *frozen_ : selection();
+    const bool reuse = pair_frozen_ && frozen_;
+    const auto selected = reuse ? *frozen_ : selection();
+    if (trace_ && job.mode == "wspr")
+        trace_(job, selected.generation, selected.ppb, reuse, false);
     if (!selected.valid) { failure_ = "gps_calibration_required"; return {}; }
     if ((selected.ppb && !job.allow_frequency_adjustment) ||
         (programmed_ != selected.ppb && !engine_.set_frequency_correction_ppb(selected.ppb)))
@@ -188,6 +191,8 @@ execution::PrepareResult FrequencyPolicyEngine::prepare_job(const execution::Job
     }
     frozen_ = selected;
     prepared_job_id_ = job.job_id;
+    if (trace_ && job.mode == "wspr")
+        trace_(job, selected.generation, prepared.correction.effective_ppb, reuse, true);
     return prepared;
 }
 FrequencyPolicyEngine::Selection FrequencyPolicyEngine::selection() const {
@@ -206,6 +211,8 @@ FrequencyPolicyEngine::Selection FrequencyPolicyEngine::selection() const {
         if (automatic) {
             result.automatic = true;
             if (!gps || !gps->enabled || !gps->pairing_qualified || !gps_clock_bound_ || gps_disagreement_ || !gps_calibration_ ||
+                (gps_calibration_->pio_count && (!engineering_feedback_ ||
+                    boot_engine_ != hardware::PinPlan::Engine::I2c)) ||
                 !gps_calibration_->fresh(gps_now_, gps->calibration_maximum_age_s * time::gps::second)) {
                 result.valid = false; return result;
             }

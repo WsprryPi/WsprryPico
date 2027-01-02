@@ -35,12 +35,13 @@ struct Capture : ReferenceCapture {
     std::uint64_t start = 0, generation = 0;
     unsigned begins = 0, finishes = 0;
     bool missing = false, starved = false;
+    unsigned nominal = 1'000'000;
     int source_error_ppb = 0, timer_error_ppb = 0;
     std::uint64_t raw_origin = 0;
     std::uint64_t edges_at(std::uint64_t stamp) const {
         const auto physical = (stamp - raw_origin) / (1 + timer_error_ppb / 1e9L);
         return std::uint64_t(
-            std::floor(physical * 1'000'000.L * (1 + source_error_ppb / 1e9L) / 1e9L));
+            std::floor(physical * nominal * (1 + source_error_ppb / 1e9L) / 1e9L));
     }
     bool begin(std::uint64_t g) override {
         start = now;
@@ -195,6 +196,27 @@ int main() {
     std::uint64_t raw = 1'000'000;
     Capture capture(raw);
     ReferencePolicy policy;
+    {
+        auto candidate = config;
+        candidate.pio_feedback = true;
+        BusMemory memory;
+        Device chip(memory);
+        assert(chip.quiesce(100));
+        Capture pwm(raw);
+        pwm.nominal = 10'000'000;
+        ReferenceMonitor rolling(candidate, policy, chip, pwm, now, &raw, true);
+        rolling.service(true);
+        for (unsigned window = 0; window < 6; ++window) {
+            raw += 12'000'000'000ULL;
+            rolling.service(true);
+            assert(rolling.measuring() && rolling.current());
+            assert(rolling.current()->observed_raw_ns == raw);
+            assert(chip.reference_state() == ClockOutputState::RegisterEnabled);
+        }
+        assert(rolling.pause(raw + 5'000'000));
+        assert(chip.reference_state() == ClockOutputState::RegisterDisabled);
+        assert((memory.registers[3] & 4) && (memory.registers[18] & 128));
+    }
     ReferenceMonitor monitor(config, policy, device, capture, now, &raw);
     monitor.service(false);
     assert(!monitor.measuring() && !monitor.current());

@@ -45,6 +45,15 @@ for(const change of [v=>v.boot_active=null,v=>v.boot_active.enabled=false,
 }
 const calibration={oscillator_error_ppb:10000,uncertainty_ppb:500,observed_raw_ns:'1000000000',age_ns:'0',span_ns:'10000000000',generation:'1',fresh:true};
 assert(gps.validCalibration(calibration));
+for(const key of ['timer_calibration','synthesizer_calibration']){
+  for(const span_ns of ['4999999999','5000000000','5000000001','9999999999','10000000000','60000000000','60000000001']){
+    const copy=structuredClone(sample);
+    copy.runtime[key]={...calibration,span_ns};
+    const expected=['10000000000','60000000000'].includes(span_ns) ||
+      key==='synthesizer_calibration' && span_ns==='5000000000';
+    assert.equal(Boolean(gps.readback(copy,sample.target)),expected,key+' '+span_ns);
+  }
+}
 assert(!gps.validCalibration({...calibration,uncertainty_ppb:100002}));
 assert(gps.validCalibration({...calibration,uncertainty_ppb:100002,fresh:false}));
 assert(!gps.validCalibration({...calibration,generation:'0'}));

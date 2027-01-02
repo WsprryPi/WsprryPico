@@ -121,6 +121,9 @@ extern "C" char __HeapLimit, __end__, __StackLimit, __StackTop;
 #endif
 #ifdef WSPRRY_PICO_STANDALONE_RF
 #include "rf/pico/worker.hpp"
+#ifdef WSPRRY_PICO_PPS_REPLAY
+#include "rf/pico/clk2_observer.hpp"
+#endif
 #include "rf/waveform.hpp"
 #else
 #include "standalone/dry_run_engine.hpp"
@@ -481,10 +484,23 @@ int main() {
 #ifdef WSPRRY_PICO_STANDALONE_RF
     static wsprrypico::rf::IndicatorGate tx_indicator_gate(
         boot_pins.indicator != wsprrypico::hardware::PinPlan::Indicator::Disabled);
+#ifdef WSPRRY_PICO_PPS_REPLAY
+    static auto feedback_settings = store.config() ? store.config()->si5351 : std::nullopt;
+    if (feedback_settings && feedback_settings->automatic_calibration &&
+        feedback_settings->synthesis.loopback == wsprrypico::rf::si5351::Output::Clk2 &&
+        feedback_settings->synthesis.transmit == wsprrypico::rf::si5351::Output::Clk0 &&
+        feedback_settings->loopback_input == 7 && store.config()->gps &&
+        store.config()->gps->enabled && store.config()->gps->pairing_qualified)
+        feedback_settings->synthesis.pio_feedback = true;
+#endif
     auto& engine = wsprrypico::rf::start_worker(
         clock, boot_pins, store_loaded && store.healthy(), tx_indicator_gate, boot_gpio_drive_ma,
         &amplifier_enable, &filter_selector,
+#ifdef WSPRRY_PICO_PPS_REPLAY
+        feedback_settings,
+#else
         store.config() ? store.config()->si5351 : std::nullopt,
+#endif
         store.config() && store.config()->gps && store.config()->gps->enabled &&
             store.config()->gps->pairing_qualified);
     if (boot_filters.i2c) filters_boot_safe = filter_selector.expander_boot_ready();
@@ -501,7 +517,7 @@ int main() {
         profile_store_loaded &&
         runtime_profile.load(profile_store, identities.device_id(), build_bundle);
     runtime_profile.use_signal_station();
-    bool gps_clock_fault = false; // A changed raw clock domain requires a new boot.
+    static bool gps_clock_fault = false; // A changed raw clock domain requires a new boot.
     const auto runtime_profile_ready = [&]() {
         return !gps_clock_fault && runtime_profile_loaded_at_boot && runtime_profile.control_healthy(profile_store);
     };
@@ -605,6 +621,58 @@ int main() {
     static wsprrypico::time::PicoGpsInput gps_input;
     static wsprrypico::time::gps::PpsCalibration gps_calibration;
     static const auto boot_gps = scheduler.active_gps();
+#ifdef WSPRRY_PICO_PPS_REPLAY
+    using Rolling = wsprrypico::time::gps::RollingCalibration;
+    static Rolling timer_fit(Rolling::Source::Timer);
+    static wsprrypico::rf::Clk2Observer observer;
+    static const bool feedback = feedback_settings && feedback_settings->synthesis.pio_feedback;
+    static auto* handoff = wsprrypico::rf::feedback_handoff();
+    // Engineering only. Preserve 2.5 s for preparation and bound the final
+    // label plus shutdown to 1.4 s with 0.1 s projection margin.
+    if (feedback && handoff)
+        handoff->qualify({100'000'000, 200'000'000, 100'000'000, 1'400'000'000, 50'000'000});
+    static const auto calibration_revision = store.config_sequence();
+    static const bool timer_replay = boot_pins.engine == wsprrypico::hardware::PinPlan::Engine::Direct &&
+        boot_gps && boot_gps->automatic_rf_calibration;
+    static std::uint32_t pairing_epoch = 0;
+    // RAM-only debugger evidence. A zero drift allowance is an experimental
+    // ranking control and must never be used for RF admission.
+    struct LoadRecord {
+        Rolling::Selection replay{};
+        std::uint64_t first_utc = 0, raw = 0, stock_generation = 0;
+        std::int32_t effective = 0;
+        bool reused = false, applied = false;
+    };
+    static std::array<LoadRecord, 3> records;
+    static unsigned record_index = 0;
+    if (feedback || timer_replay)
+        policy_engine.trace_load([](const wsprrypico::execution::Job& job, std::uint64_t generation,
+                                    std::int32_t effective, bool reuse, bool applied) {
+            if (!job.native_frame || !boot_gps) return;
+            auto& fit = feedback ? observer.estimates : timer_fit;
+            if (!applied) {
+                record_index = (record_index + 1) % records.size();
+                auto& record = records[record_index];
+                record.first_utc = job.native_frame->first_utc_ns;
+                record.raw = monotonic_now(nullptr);
+                record.stock_generation = generation;
+                record.reused = reuse;
+                record.applied = false;
+                if (!reuse)
+                    record.replay = fit.evaluate(record.raw, boot_gps->calibration_maximum_age_s *
+                        wsprrypico::time::gps::second, gps_input.capture_clock_bound() &&
+                        store.config_sequence() == calibration_revision &&
+                        !time_arbiter.status().disagreement && (feedback || ntp_retention_topology()), {});
+                else
+                    record.replay = records[(record_index + records.size() - 1) % records.size()].replay;
+            } else {
+                auto& record = records[record_index];
+                record.applied = true;
+                record.effective = effective;
+                if (!reuse) fit.commit(record.replay);
+            }
+        });
+#endif
     bool gps_opened = false;
 #ifdef WSPRRY_PICO_STANDALONE_RF
     gps_input.cycle_capture(wsprrypico::rf::reference_count_at_pps);
@@ -625,6 +693,12 @@ int main() {
         const auto plan = wsprrypico::rf::si5351::plan_reference(scheduler.active_si5351()->synthesis);
         if (plan) loopback_nominal_hz = plan->output.achieved_hz;
     }
+#ifdef WSPRRY_PICO_PPS_REPLAY
+    if (feedback) {
+        const auto plan = wsprrypico::rf::si5351::plan_reference(feedback_settings->synthesis);
+        loopback_nominal_hz = plan ? plan->output.achieved_hz : 0;
+    }
+#endif
     static GpsObservationContext gps_context{&network, &gps_input, &gps_calibration, loopback_nominal_hz};
     std::uint64_t ntp_cache_observed_raw_ns = 0;
     // Use the active boot configuration even if the receiver temporarily loses lock.
@@ -824,23 +898,33 @@ int main() {
         },
         &si_runtime);
 #endif
+#ifdef WSPRRY_PICO_PPS_REPLAY
+    // Use the same eligible window for the live report and the next RF load.
+    static const auto feedback_input = [](std::uint64_t now, std::uint64_t maximum_age) {
+        const auto source = time_arbiter.status();
+        auto selection = observer.estimates.evaluate(now, maximum_age,
+            gps_input.capture_clock_bound() && !gps_clock_fault &&
+            store.config_sequence() == calibration_revision && !source.disagreement &&
+            source.source == wsprrypico::time::ActiveTimeSource::Gps, {});
+        const auto& five = selection.candidates.front();
+        if (selection.best && five.reason == Rolling::Reason::Eligible &&
+            five.value.observed_raw_ns > selection.best->observed_raw_ns)
+            selection.best = five.value;
+        return selection.best;
+    };
+#endif
     browser_api.gps_observer([](void*) {
         const auto now = monotonic_now(nullptr);
-        const auto calibration = [now](const std::optional<wsprrypico::time::gps::Calibration>& value) {
-            if (!value) return std::string("null");
-            const auto maximum_age = boot_gps ? boot_gps->calibration_maximum_age_s * wsprrypico::time::gps::second : 0;
-            return "{\"oscillator_error_ppb\":" + std::to_string(value->oscillator_error_ppb) +
-                ",\"uncertainty_ppb\":" + std::to_string(value->uncertainty_at(now)) +
-                ",\"observed_raw_ns\":\"" + std::to_string(value->observed_raw_ns) +
-                "\",\"age_ns\":\"" + std::to_string(now >= value->observed_raw_ns ? now - value->observed_raw_ns : 0) +
-                "\",\"span_ns\":\"" + std::to_string(value->span_ns) +
-                "\",\"generation\":\"" + std::to_string(value->generation) +
-                "\",\"fresh\":" + (value->fresh(now, maximum_age) ? "true}" : "false}");
-        };
+        const auto maximum_age = boot_gps ? boot_gps->calibration_maximum_age_s * wsprrypico::time::gps::second : 0;
+        auto synthesizer = gps_calibration.synthesizer();
+#ifdef WSPRRY_PICO_PPS_REPLAY
+        if (feedback)
+            synthesizer = feedback_input(now, maximum_age);
+#endif
         auto result = gps_input.status(now);
         result.pop_back();
-        result += ",\"timer_calibration\":" + calibration(gps_calibration.timer()) +
-                  ",\"synthesizer_calibration\":" + calibration(gps_calibration.synthesizer()) + "}";
+        result += ",\"timer_calibration\":" + wsprrypico::time::gps::calibration_json(gps_calibration.timer(), now, maximum_age) +
+                  ",\"synthesizer_calibration\":" + wsprrypico::time::gps::calibration_json(synthesizer, now, maximum_age) + "}";
         return result;
     }, nullptr);
     // Source 5 keeps public commissioning separate from encrypted, password-
@@ -2227,11 +2311,36 @@ int main() {
                 (void)service.local_inhibit_output();
                 logger.event(3,"GPS_CLOCK_FAULT","Raw clock domain changed; output inhibited until reboot",now);
             }
+#ifdef WSPRRY_PICO_PPS_REPLAY
+            if (gps_clock_fault || (timer_replay && !ntp_retention_topology())) {
+                timer_fit.invalidate();
+                observer.estimates.invalidate();
+            }
+            if (feedback)
+                observer.poll(gps_clock_fault ? 0 : wsprrypico::rf::feedback_epoch(),
+                              boot_gps->pps_gp, now,
+                              handoff && handoff->acknowledged() && !gps_clock_fault);
+#endif
             gps_input.poll(now, [](const wsprrypico::time::gps::Observation& observation, void* p) {
                 auto& context = *static_cast<GpsObservationContext*>(p);
                 const auto current = monotonic_now(nullptr);
                 const bool admitted = context.network->gps_observation(observation, current);
                 (void)context.calibration->observe(observation, context.input->cycle(), context.nominal_hz);
+#ifdef WSPRRY_PICO_PPS_REPLAY
+                if (pairing_epoch != context.input->pairing_epoch()) {
+                    pairing_epoch = context.input->pairing_epoch();
+                    timer_fit.gap();
+                    observer.estimates.gap();
+                }
+                if (boot_gps->pairing_qualified) {
+                    if (timer_replay && ntp_retention_topology())
+                        timer_fit.timer(observation);
+                    if (feedback)
+                        observer.observe(observation, wsprrypico::rf::feedback_epoch(), context.nominal_hz,
+                                         boot_gps->receiver_uncertainty_us * 1000u + 20u,
+                                         handoff && handoff->acknowledged());
+                }
+#endif
                 if (context.logger) {
                     const auto nominal = std::isfinite(context.nominal_hz) && context.nominal_hz > 0 &&
                                          context.nominal_hz <= 10'000'000
@@ -2242,7 +2351,26 @@ int main() {
             }, &gps_context);
             network.clock_poll(monotonic_now(nullptr));
             scheduler.gps_position(gps_input.position(now));
+#ifdef WSPRRY_PICO_PPS_REPLAY
+            if (feedback && handoff) {
+                const auto source = time_arbiter.status();
+                if (!gps_clock_fault && capture_clock_bound && !source.disagreement &&
+                    source.source == wsprrypico::time::ActiveTimeSource::Gps &&
+                    store.config_sequence() == calibration_revision)
+                    scheduler.feedback(*handoff, observer.progress(monotonic_now(nullptr)));
+                else
+                    scheduler.cancel_feedback();
+            }
+#endif
             const bool direct = boot_pins.engine == wsprrypico::hardware::PinPlan::Engine::Direct;
+#ifdef WSPRRY_PICO_PPS_REPLAY
+            if (feedback && !direct && boot_gps) {
+                const auto input = feedback_input(now, boot_gps->calibration_maximum_age_s *
+                    wsprrypico::time::gps::second);
+                policy_engine.gps_calibration(input, now, !gps_clock_fault && capture_clock_bound,
+                    time_arbiter.status().disagreement, true);
+            } else
+#endif
             policy_engine.gps_calibration(direct ? gps_calibration.timer() : gps_calibration.synthesizer(),
                 now, !gps_clock_fault && capture_clock_bound && (!direct || ntp_retention_topology()), time_arbiter.status().disagreement);
         }

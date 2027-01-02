@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "rf/pico/reference_capture.hpp"
+#include "rf/feedback_handoff.hpp"
 #include "rf/pico/si5351_bus.hpp"
 #include "rf/si5351_engine.hpp"
 
@@ -14,6 +15,8 @@ class PicoExecutionPlatform final : public ExecutionPlatform {
     PicoExecutionPlatform(const hardware::PinPlan&, const hardware::Si5351Settings&,
                           const hardware::FilterSettings&, PicoBus&, Device&,
                           bool pps_calibration = false);
+    FeedbackHandoff handoff;
+    std::uint32_t feedback_epoch() const { return published_epoch_.load(); }
     bool initialize_gate();
     bool initialize() override;
     std::uint64_t now_ns() const override;
@@ -49,6 +52,8 @@ class PicoExecutionPlatform final : public ExecutionPlatform {
     PicoBus& bus_;
     PicoReferenceCapture capture_;
     ReferenceMonitor monitor_;
+    std::atomic<std::uint32_t> published_epoch_{0};
+    std::uint32_t epoch_ = 0;
     int alarm_ = -1;
     bool gate_initialized_ = false, capture_opened_ = false;
     std::atomic<bool> gate_unknown_{true}, gate_active_{false}, cutoff_expired_{false};

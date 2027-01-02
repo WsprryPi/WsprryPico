@@ -217,6 +217,12 @@ void gps_correction_freeze() {
     auto job=f.job(3'570'100*hz);
     REQUIRE(!f.engine.prepare(job).accepted && f.raw.preparations==0);
     time::gps::Calibration learned{20000,1000,30*hz,20*hz,1};
+    auto shadow = learned;
+    shadow.span_ns = 5*hz;
+    shadow.pio_count = true;
+    REQUIRE(shadow.fresh(35*hz,30*hz));
+    f.engine.gps_calibration(shadow,35*hz,true,false);
+    REQUIRE(!f.engine.prepare(job).accepted && f.raw.preparations==0);
     f.engine.gps_calibration(learned,35*hz,false,false);
     REQUIRE(!f.engine.prepare(job).accepted); // Timer-to-RF topology is mandatory.
     f.engine.gps_calibration(learned,35*hz,true,false);

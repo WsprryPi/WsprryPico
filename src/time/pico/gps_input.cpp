@@ -206,7 +206,7 @@ void PicoGpsInput::close() {
     }
     open_ = false;
     owner = nullptr;
-    pairer_.lost();
+    break_pairing();
 }
 void PicoGpsInput::reset_pps_counter() {
     pwm_set_counter(pps_slice_, 0);
@@ -248,7 +248,7 @@ void PicoGpsInput::capture_gap(bool entering) {
     bytes_.dropped.fetch_add(bytes_.discard(), std::memory_order_relaxed);
     pulses_.dropped.fetch_add(pulses_.discard(), std::memory_order_relaxed);
     parser_.lost();
-    pairer_.lost();
+    break_pairing();
     cycle_.reset();
     captures_ = {};
     if (!entering) {
@@ -359,7 +359,7 @@ void PicoGpsInput::poll(std::uint64_t now, Observer observer, void* context) {
         pulses_.discard();
         if (!clock_gap_) {
             parser_.lost();
-            pairer_.lost();
+            break_pairing();
             clock_gap_ = true;
         }
         observation_.reset();
@@ -371,7 +371,7 @@ void PicoGpsInput::poll(std::uint64_t now, Observer observer, void* context) {
         bytes_.discard();
         pulses_.discard();
         parser_.lost();
-        pairer_.lost();
+        break_pairing();
         clock_gap_ = false;
     }
     (void)now;
@@ -380,7 +380,7 @@ void PicoGpsInput::poll(std::uint64_t now, Observer observer, void* context) {
     if (drops != observed_drops_) {
         observed_drops_ = drops;
         parser_.lost();
-        pairer_.lost();
+        break_pairing();
         // Discard the queued prefix across the gap. Neither half can be paired
         // with a post-overflow byte or edge to manufacture fresh authority.
         bytes_.discard();
@@ -410,14 +410,14 @@ void PicoGpsInput::poll(std::uint64_t now, Observer observer, void* context) {
         if (age_us > 1'000'000 || (value.data & 0xf00)) {
             ++uart_errors_;
             parser_.lost();
-            pairer_.lost();
+            break_pairing();
             continue;
         }
         last_serial_ns_ = byte_raw;
         const auto rejected_before = parser_.rejected();
         const auto message = parser_.byte(char(value.data & 0xff), byte_raw);
         if (parser_.rejected() != rejected_before)
-            pairer_.lost();
+            break_pairing();
         if (message) {
             if (message->kind == gps::Message::Kind::Gga)
                 satellites_ = message->satellites;

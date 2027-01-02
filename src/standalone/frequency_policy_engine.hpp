@@ -80,8 +80,12 @@ class FrequencyPolicyEngine final : public execution::RfEngine {
         return CorrectionSnapshot{frozen_->ppb, frozen_->automatic, frozen_->generation,
             frozen_->observed_raw_ns, frozen_->uncertainty_ppb};
     }
+    // Local engineering replay only. No authority to change the programmed value.
+    using LoadTrace = void (*)(const execution::Job&, std::uint64_t, std::int32_t, bool, bool);
+    void trace_load(LoadTrace trace) { trace_ = trace; }
     void gps_calibration(std::optional<time::gps::Calibration> value, std::uint64_t now,
-                         bool clock_bound, bool disagreement) {
+                         bool clock_bound, bool disagreement, bool engineering_feedback = false) {
+        engineering_feedback_ = engineering_feedback;
         gps_calibration_ = value; gps_now_ = now;
         gps_clock_bound_ = clock_bound; gps_disagreement_ = disagreement;
     }
@@ -136,6 +140,7 @@ class FrequencyPolicyEngine final : public execution::RfEngine {
     }
 
   private:
+    LoadTrace trace_ = nullptr;
     struct Selection {
         std::int32_t ppb = 0;
         std::uint64_t generation = 0;
@@ -163,6 +168,7 @@ class FrequencyPolicyEngine final : public execution::RfEngine {
     const std::optional<hardware::Si5351Settings> boot_si5351_;
     const bool boot_ordinary_si5351_;
     const char* failure_ = nullptr;
+    bool engineering_feedback_ = false;
     std::optional<time::gps::Calibration> gps_calibration_;
     std::uint64_t gps_now_ = 0;
     bool gps_clock_bound_ = false, gps_disagreement_ = false;

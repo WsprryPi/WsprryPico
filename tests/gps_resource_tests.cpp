@@ -2,6 +2,7 @@
 #include "network_support.hpp"
 #include "sdk.hpp"
 #include "time/pico/gps_input.hpp"
+#include "time/rolling_calibration.hpp"
 
 #include <cstdio>
 using namespace wsprrypico;
@@ -24,7 +25,9 @@ int main() {
                             "test-firmware");
     time::PicoGpsInput gps;
     REQUIRE(gps.open(config.pins, config.si5351, *config.gps));
-    for (unsigned i = 1; i <= 2; ++i) {
+    using namespace wsprrypico::time::gps;
+    RollingCalibration counts(RollingCalibration::Source::Clk2);
+    for (unsigned i = 1; i <= 7; ++i) {
         gps_mock::edge(3, false, i * 1'000'000ULL - 900'000);
         gps_mock::us = i * 1'000'000ULL - 899'995;
         gps.pps_interrupt();
@@ -45,15 +48,33 @@ int main() {
             gps.uart_interrupt();
             gps_mock::us += 1100;
         }
-        gps.poll(gps_mock::us * 1000, nullptr, nullptr);
+        gps.poll(
+            gps_mock::us * 1000,
+            [](const Observation& o, void* context) {
+                // Only the PIO counter is simulated. Qualify endpoints through the
+                // actual GPS IRQ adapter, sentence parser and PPS association.
+                auto& fit = *static_cast<RollingCalibration*>(context);
+                REQUIRE(fit.clk2(o, 0U - std::uint32_t(o.sequence) * 10'000'000U, 1, 1, 10'000'000,
+                                 100'020));
+            },
+            &counts);
     }
+    struct Context {
+        time::PicoGpsInput& input;
+        RollingCalibration& counts;
+    } context{gps, counts};
     api.gps_observer(
         [](void* p) {
-            auto result = static_cast<time::PicoGpsInput*>(p)->status(gps_mock::us * 1000);
+            const auto& fixture = *static_cast<Context*>(p);
+            const auto now = gps_mock::us * 1000;
+            auto result = fixture.input.status(now);
             result.pop_back();
-            return result + ",\"timer_calibration\":null,\"synthesizer_calibration\":null}";
+            const auto value = fixture.counts.evaluate(now, second, true, {}).best;
+            REQUIRE(value && value->pio_count && value->span_ns == 5 * second);
+            return result + ",\"timer_calibration\":null,\"synthesizer_calibration\":" +
+                   calibration_json(value, now, second) + "}";
         },
-        &gps);
+        &context);
     network::HttpRequest request{
         "GET",
         "/api/control/v1/gps",

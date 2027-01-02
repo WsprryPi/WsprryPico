@@ -2,6 +2,7 @@
 #include "encoding/wspr.hpp"
 #include "standalone/storage.hpp"
 #include "rf/job_service.hpp"
+#include "rf/feedback_handoff.hpp"
 #include "time/gps_calibration.hpp"
 
 namespace wsprrypico::standalone {
@@ -9,6 +10,14 @@ class Scheduler {
   public:
     Scheduler(Store& store, execution::JobService& service);
     void poll();
+    void cancel_feedback() {
+        if (feedback_) feedback_->cancel();
+        feedback_ = nullptr;
+    }
+    void feedback(rf::FeedbackHandoff& owner, rf::FeedbackHandoff::Progress progress) {
+        feedback_ = &owner;
+        feedback_progress_ = progress;
+    }
     void gps_position(std::optional<time::gps::Position> position) { gps_position_ = position; }
     std::optional<Config> station_snapshot(const Config&) const;
     bool idle() const;
@@ -106,6 +115,9 @@ class Scheduler {
     std::string status(const execution::ServiceStatus* observation = nullptr) const;
 
   private:
+    std::uint64_t previous_feedback_slot_ = 0;
+    rf::FeedbackHandoff* feedback_ = nullptr;
+    rf::FeedbackHandoff::Progress feedback_progress_{};
     std::optional<Period> solar_period(std::uint64_t utc, std::uint64_t raw,
                                        std::string_view* hold = nullptr) const;
     std::optional<DialChoice> solar_choice(std::uint64_t utc, std::uint64_t raw) const;

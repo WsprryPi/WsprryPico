@@ -4,6 +4,7 @@
 #include "rf/amplifier_enable.hpp"
 #include "rf/indicator_gate.hpp"
 #include "rf/worker.hpp"
+#include "rf/feedback_handoff.hpp"
 #include "rf/si5351_boot.hpp"
 #include "time/gps_calibration.hpp"
 namespace wsprrypico::rf {
@@ -16,5 +17,7 @@ WorkerEngine& start_worker(time::UtcDiscipline& clock, const hardware::PinPlan& 
                            bool gps_pps_calibration = false);
 const si5351::BootResult& clock_boot_result();
 int gpio_drive_observation();
+FeedbackHandoff* feedback_handoff();
+std::uint32_t feedback_epoch();
 time::gps::CycleSnapshot reference_count_at_pps();
 } // namespace wsprrypico::rf

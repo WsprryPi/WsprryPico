@@ -30,11 +30,17 @@ class PicoGpsInput {
     void uart_interrupt();
     void pps_interrupt();
     void capture_gap(bool entering);
+    std::uint32_t pairing_epoch() const { return pairing_epoch_; }
     bool capture_clock_bound() const {
         return open_ && clock_bound();
     }
 
   private:
+    std::uint32_t pairing_epoch_ = 0;
+    void break_pairing() {
+        ++pairing_epoch_;
+        pairer_.lost();
+    }
     template <class T, unsigned N> struct Queue {
         std::array<T, N> data{};
         std::atomic<unsigned> head{0}, tail{0};

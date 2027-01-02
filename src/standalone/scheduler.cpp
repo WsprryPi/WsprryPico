@@ -365,6 +365,12 @@ bool Scheduler::reset_permitted() const {
            store_.config() && !store_.config()->enabled;
 }
 void Scheduler::poll() {
+    // Every early exit cancels the request except a deliberate bounded wait.
+    // Once prepared, the engine's own plan guard keeps the monitor paused.
+    struct Release {
+        rf::FeedbackHandoff* owner;
+        ~Release() { if (owner) owner->cancel(); }
+    } release{feedback_ && feedback_->qualified() ? feedback_ : nullptr};
     service_.poll();
     if (service_.maintenance())
         return; // No slot/watermark reservation while USB maintenance is pending.
@@ -453,6 +459,26 @@ void Scheduler::poll() {
     if (const auto message = next_message_start();
         message && *message <= final_slot + required_tail + std::max(10 * ns, message_lead_ns() + ns))
         return;
+    const bool feedback_job = release.owner && plan->count == 1 &&
+        c.pins.engine == hardware::PinPlan::Engine::I2c && active_si5351_ &&
+        active_si5351_->automatic_calibration && active_gps_ && active_gps_->enabled &&
+        active_gps_->pairing_qualified;
+    if (feedback_job && previous_feedback_slot_ + slot_duration == candidate &&
+        now.state == execution::ClockState::Synchronized) {
+        std::uint64_t start{};
+        if (!time::inverse(now, candidate, start)) return;
+        const auto action = release.owner->poll(
+            {candidate, store_.config_sequence(), now.model_generation, start,
+             service_.config().minimum_arm_lead_ns, true}, now.monotonic_now_ns, feedback_progress_);
+        if (action == rf::FeedbackHandoff::Action::Wait) {
+            release.owner = nullptr;
+            return;
+        }
+        if (action == rf::FeedbackHandoff::Action::Refuse) {
+            service_.local_inhibit_output();
+            return;
+        }
+    }
     if (!request("HELLO", execution::HelloBody{{execution::session_version}}).ok)
         return;
     auto response = request("CLAIM", execution::ClaimBody{local_id, plan->count == 2 ? 60000U : 5000U});
@@ -460,7 +486,7 @@ void Scheduler::poll() {
         last_error_ = response.error;
         return;
     }
-    if (choice) {
+    if (choice || feedback_job) {
         const auto commit = service_.clock_snapshot();
         if (service_.maintenance() || !clock_ready(commit, service_.config()) ||
             commit.model_generation != now.model_generation || commit.utc_now_ns >= candidate ||
@@ -502,6 +528,8 @@ void Scheduler::poll() {
                      *tones, context};
     if (!prepare_frame(plan->frames[0], candidate, *tones, context))
         pair_.reset();
+    else if (feedback_job)
+        previous_feedback_slot_ = candidate;
 }
 std::uint64_t Scheduler::message_lead_ns() const {
     const auto minimum = service_.config().minimum_arm_lead_ns;

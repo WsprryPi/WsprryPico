@@ -108,6 +108,19 @@ void ReferenceMonitor::service(bool permitted) {
         measuring_ = false;
         const auto measured =
             measure_reference(captured, plan_->output.achieved_hz, generation_, policy_);
+        // A bounded PWM measurement ends independently of the PIO epoch.
+        if (config_.pio_feedback && measured.valid()) {
+            if (!capture_.begin(generation_)) {
+                fault("reference_restart_failed");
+                return;
+            }
+            measuring_ = true;
+            started_ns_ = now_(context_);
+            latest_ = measured;
+            error_ = {};
+            faulted_ = false;
+            return;
+        }
         if (!device_.reference_enabled(false, add(now_(context_), 5'000'000))) {
             fault("reference_shutdown_unconfirmed");
             return;

@@ -191,6 +191,8 @@ std::string_view validate(const Configuration& config) {
         return "inactive_crystal_load";
     if (!output_valid(config.transmit) || (config.loopback && !output_valid(*config.loopback)))
         return "unsupported_output";
+    if (config.pio_feedback && (config.loopback != Output::Clk2 || config.transmit != Output::Clk0))
+        return "invalid_feedback_outputs";
     if (config.loopback && *config.loopback == config.transmit)
         return "output_conflict";
     if (config.drive_ma != 2 && config.drive_ma != 4 && config.drive_ma != 6 &&
@@ -208,11 +210,16 @@ std::optional<std::uint8_t> crystal_load_register(const Configuration& config) {
 std::optional<ReferencePlan> plan_reference(const Configuration& config) {
     if (!validate(config).empty() || !config.loopback)
         return {};
-    const auto pll = divider(899'000'000.L / config.reference_hz);
+    const auto target = config.pio_feedback ? 880'000'000.L : 899'000'000.L;
+    const auto pll = divider(target / config.reference_hz);
     if (!pll || pll->ratio() < 15 || pll->ratio() > 90)
         return {};
-    const auto hz = pll->ratio() * config.reference_hz;
-    const auto output = tone(1'000'000'000'000'000ULL, 1'000'000, hz, 2, true, 0.001L);
+    // Multiply the encoded rational before dividing so 27 MHz does not
+    // round above the inclusive 10 MHz measurement ceiling.
+    const auto units = std::uint64_t(pll->integer) * pll->denominator + pll->numerator;
+    const auto hz = static_cast<long double>(units * config.reference_hz) / pll->denominator;
+    const auto rate = config.pio_feedback ? 10'000'000ULL : 1'000'000ULL;
+    const auto output = tone(rate * 1'000'000'000ULL, rate, hz, 2, true, 0.001L);
     if (!output)
         return {};
     return ReferencePlan{config, *pll, *output, hz};
@@ -308,12 +315,12 @@ Result plan(const Configuration& config, std::span<const std::uint64_t> frequenc
         }
     }
     if (config.loopback) {
-        result.loopback_pll = *pll;
-        result.loopback_pll_hz = pll->ratio() * config.reference_hz;
-        result.loopback = tone(1'000'000'000'000'000ULL, 1'000'000, result.loopback_pll_hz, 2, true,
-                               maximum_error);
-        if (!result.loopback)
+        const auto feedback = plan_reference(config);
+        if (!feedback || std::fabs(feedback->output.error_hz) > maximum_error)
             return {{}, "invalid_loopback_plan"};
+        result.loopback_pll = feedback->pll;
+        result.loopback_pll_hz = feedback->pll_hz;
+        result.loopback = feedback->output;
     }
     return {std::move(result), {}};
 }

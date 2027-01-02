@@ -172,6 +172,7 @@ add_library(wsprrypico_core
     src/rf/reference_monitor.cpp
     src/time/ntp_filter.cpp
     src/time/gps_calibration.cpp
+    src/time/rolling_calibration.cpp
     src/time/gps.cpp
     src/time/ntp_client.cpp
     src/time/controller_time.cpp
@@ -546,6 +547,16 @@ if(WSPRRY_PICO_BUILD_TESTS)
     add_executable(pin_allocation_tests tests/pin_allocation_tests.cpp)
     target_link_libraries(pin_allocation_tests PRIVATE wsprrypico_core)
     add_test(NAME pin_allocation COMMAND pin_allocation_tests)
+    add_executable(clk2_observer_tests tests/clk2_observer_tests.cpp)
+    target_include_directories(clk2_observer_tests PRIVATE tests/clk2_sdk)
+    target_link_libraries(clk2_observer_tests PRIVATE wsprrypico_core)
+    target_compile_options(clk2_observer_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+    add_test(NAME clk2_observer_recovery COMMAND clk2_observer_tests)
+
+    add_executable(rolling_calibration_tests tests/rolling_calibration_tests.cpp)
+    target_link_libraries(rolling_calibration_tests PRIVATE wsprrypico_core wsprrypico_rf)
+    target_compile_options(rolling_calibration_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+    add_test(NAME rolling_calibration COMMAND rolling_calibration_tests)
     add_executable(gps_tests tests/gps_tests.cpp)
     target_link_libraries(gps_tests PRIVATE wsprrypico_core)
     target_compile_options(gps_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)

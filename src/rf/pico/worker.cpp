@@ -87,6 +87,12 @@ const si5351::BootResult& clock_boot_result() {
 int gpio_drive_observation() {
     return drive_hardware ? drive_hardware->drive_observation() : -1;
 }
+FeedbackHandoff* feedback_handoff() {
+    return si_platform ? &si_platform->handoff : nullptr;
+}
+std::uint32_t feedback_epoch() {
+    return si_platform ? si_platform->feedback_epoch() : 0;
+}
 time::gps::CycleSnapshot reference_count_at_pps() {
     return si_platform ? si_platform->pps_snapshot() : time::gps::CycleSnapshot{};
 }

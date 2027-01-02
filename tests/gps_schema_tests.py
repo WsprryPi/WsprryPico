@@ -10,6 +10,13 @@ schema=json.loads((root/'engineering/protocol/control-1.schema.json').read_text(
 validator=Draft202012Validator({'$defs':schema['$defs'],'$ref':'#/$defs/gps'})
 sample=json.loads(subprocess.check_output([sys.argv[1]],text=True))
 validator.validate(sample)
+for key in ('timer_calibration','synthesizer_calibration'):
+ for span in (4999999999,5000000000,5000000001,9999999999,10000000000,60000000000,60000000001):
+  resource=copy.deepcopy(sample)
+  resource['runtime'][key]=dict(oscillator_error_ppb=0,uncertainty_ppb=1,observed_raw_ns='1',
+                                age_ns='0',span_ns=str(span),generation='1',fresh=True)
+  expected=span in (10000000000,60000000000) or (span==5000000000 and key=='synthesizer_calibration')
+  assert validator.is_valid(resource)==expected,(key,span)
 settings=Draft202012Validator({'$defs':schema['$defs'],'$ref':'#/$defs/gps-settings'})
 for policy in ('always','day_manual','night_manual','day','night','unknown'):
  configured=dict(sample['saved'],enabled=False,location='manual',
