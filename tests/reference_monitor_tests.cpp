@@ -216,6 +216,21 @@ int main() {
         assert(rolling.pause(raw + 5'000'000));
         assert(chip.reference_state() == ClockOutputState::RegisterDisabled);
         assert((memory.registers[3] & 4) && (memory.registers[18] & 128));
+
+        // The first real job replaces the idle divider without restarting CLK2.
+        const auto idle = memory.registers;
+        constexpr std::uint64_t ten_meters[]{28'126'100'000'000'000ULL};
+        const auto first = plan(candidate, ten_meters, -60, 0.001L);
+        assert(first.plan && chip.configure(candidate, *first.plan, 100) && chip.locked(100));
+        assert(!std::equal(idle.begin() + 42, idle.begin() + 50, memory.registers.begin() + 42));
+        assert(chip.prime_transmit(100) && chip.request_transmit_enabled(true, 100));
+        assert(chip.verify_transmit(100));
+        rolling.service(false);
+        assert(memory.registers[3] == 0xfe && (memory.registers[18] & 0x80));
+        assert(chip.transmit_enabled(false, 100));
+        rolling.service(true);
+        assert(rolling.measuring() && memory.registers[3] == 0xfb);
+        assert(std::count(memory.writes.begin(), memory.writes.end(), 42) == 2);
     }
     ReferenceMonitor monitor(config, policy, device, capture, now, &raw);
     monitor.service(false);

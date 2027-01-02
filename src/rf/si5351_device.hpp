@@ -28,8 +28,8 @@ class Device {
     bool bus_faulted() const { return bus_.faulted(); }
     bool reopen_for_cleanup(std::uint64_t until) { return bus_.reopen_for_cleanup(until); }
     bool configure(const Configuration&, const Plan&, std::uint64_t deadline_ns);
-    // Idle reference startup programs only PLLB and its assigned output; it
-    // does not prepare a dummy transmit frequency or enable the TX clock.
+    // PIO feedback also initializes powered-down CLK0 to reduce idle coupling.
+    // A real transmit plan is still required before the driver can be enabled.
     bool configure_reference(const Configuration&, const ReferencePlan&, std::uint64_t deadline_ns);
     bool locked(std::uint64_t deadline_ns);
     bool reference_locked() const {

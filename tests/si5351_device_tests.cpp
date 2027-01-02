@@ -102,9 +102,54 @@ void cold_start() {
     mismatch.mismatch = true;
     assert(!mismatch.boot().verified && mismatch.probes == 1 && mismatch.writes == 2);
 }
+void disabled_clk0_startup() {
+    struct IdleBus : MemoryBus {
+        bool write(std::uint8_t reg, std::span<const std::uint8_t> bytes,
+                   std::uint64_t deadline) override {
+            if (reg == 3)
+                assert(bytes.front() & 1);
+            if (reg == 16)
+                assert(bytes.front() & 0x80);
+            return MemoryBus::write(reg, bytes, deadline);
+        }
+    };
+    for (unsigned hz : {25'000'000u, 27'000'000u}) {
+        Configuration c{hz, Reference::ExternalXa, {}, Output::Clk0, Output::Clk2, 8, true};
+        const auto feedback = plan_reference(c);
+        IdleBus bus;
+        Device chip(bus);
+        assert(feedback && chip.configure_reference(c, *feedback, 100));
+        const auto operations = bus.operations;
+        assert(bus.registers[3] == 0xff && bus.registers[16] == 0x8f);
+        assert(!chip.locked(100) && chip.reference_locked());
+        assert(!chip.transmit_configured() && !chip.prime_transmit(100));
+        assert(!chip.transmit_enabled(true, 100));
+        assert(chip.reference_enabled(true, 100));
+        assert(bus.registers[3] == 0xfb && bus.registers[18] == 0x6c);
+
+        // Compare with the state left by a real plan after verified shutdown.
+        MemoryBus normal;
+        Device tx(normal);
+        constexpr std::uint64_t frequency[]{14'097'100'000'000'000ULL};
+        const auto job = plan(c, frequency, 0, 0.001L);
+        assert(job.plan && tx.configure(c, *job.plan, 100) && tx.locked(100));
+        assert(tx.transmit_enabled(true, 100) && tx.transmit_enabled(false, 100));
+        assert(tx.reference_enabled(true, 100));
+        assert(normal.registers == bus.registers);
+
+        for (unsigned step = 1; step <= operations; ++step) {
+            IdleBus broken;
+            broken.fail_at = step;
+            Device failed(broken);
+            assert(!failed.configure_reference(c, *feedback, 100));
+            assert(!failed.configured() && !failed.reference_enabled(true, 100));
+        }
+    }
+}
 } // namespace
 int main() {
     cold_start();
+    disabled_clk0_startup();
     // Keep the module powered while constructing a fresh driver at each Pico boot.
     MemoryBus persistent;
     for (auto hz : {25'000'000u, 27'000'000u}) {

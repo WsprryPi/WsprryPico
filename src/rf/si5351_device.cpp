@@ -181,6 +181,20 @@ bool Device::configure_reference(const Configuration& config, const ReferencePla
     }
     configured_ = true;
     configuration_ = config;
+    if (config.pio_feedback) {
+        // Reproduce the measured post-transmission CLK0 state before CLK2 starts.
+        // Keep the verified mask and power-down bit set throughout. configure()
+        // preserves the independent PLLB plan and resets only PLLA here.
+        constexpr std::uint64_t idle_nhz[]{14'097'100'000'000'000ULL};
+        const auto idle = si5351::plan(config, idle_nhz, 0, 0.001L);
+        if (!idle.plan || !configure(config, *idle.plan, deadline) ||
+            !transmit_enabled(false, deadline)) {
+            fault();
+            return false;
+        }
+        // This is an idle register state, never a prepared transmission.
+        transmit_configured_ = false;
+    }
     return true;
 }
 bool Device::locked(std::uint64_t deadline) {
